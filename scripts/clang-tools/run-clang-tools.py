@@ -10,6 +10,7 @@ compile_commands.json.
 """
 
 import argparse
+import fnmatch
 import json
 import multiprocessing
 import os
@@ -33,6 +34,8 @@ def parse_arguments():
                         help=type_help)
     path_help = "Path to the compilation database to parse"
     parser.add_argument("path", type=str, help=path_help)
+    file_filter_help = "Optional Unix shell-style wildcard file filters"
+    parser.add_argument("file_filter", type=str, nargs="*", help=file_filter_help)
 
     checks_help = "Checks to pass to the analysis"
     parser.add_argument("-checks", type=str, default=None, help=checks_help)
@@ -49,6 +52,26 @@ def init(l, a):
     args = a
 
 
+def filter_entries(datastore, filters):
+    import pathlib
+    srctree = str(pathlib.Path(__file__).parents[2].resolve())
+
+    for entry in datastore:
+        if filters == []:
+            yield entry
+            continue
+
+        if entry['file'].startswith(srctree):
+            filepath = entry['file'][len(srctree):].lstrip('/')
+        elif entry['file'].startswith(entry['directory']):
+            filepath = entry['file'][len(entry['directory']):].lstrip('/')
+
+        for pattern in filters:
+            if fnmatch.fnmatch(filepath, pattern):
+                yield entry
+                break
+
+
 def run_analysis(entry):
     # Disable all checks, then re-enable the ones we want
     global args
@@ -60,8 +83,11 @@ def run_analysis(entry):
         if args.type == "clang-tidy":
             checks.append("linuxkernel-*")
         else:
+            checks.append("linuxkernel-*")
             checks.append("clang-analyzer-*")
             checks.append("-clang-analyzer-security.insecureAPI.DeprecatedOrUnsafeBufferHandling")
+            checks.append("-clang-analyzer-optin.performance.Padding")
+            checks.append("-clang-analyzer-security.insecureAPI.strcpy")
     file = entry["file"]
     if not file.endswith(".c") and not file.endswith(".cpp"):
         with lock:
@@ -71,6 +97,7 @@ def run_analysis(entry):
     if args.header_filter:
         pargs.append("-header-filter=" + args.header_filter)
     pargs.append(file)
+    print(pargs)
     p = subprocess.run(pargs,
                        stdout=subprocess.PIPE,
                        stderr=subprocess.STDOUT,
@@ -82,9 +109,13 @@ def run_analysis(entry):
 def main():
     args = parse_arguments()
 
+    args.path = os.path.abspath(args.path)
+
     # Read JSON data into the datastore variable
     with open(args.path) as f:
         datastore = json.load(f)
+
+    datastore = filter_entries(datastore, args.file_filter)
 
     lock = multiprocessing.Lock()
     try:
