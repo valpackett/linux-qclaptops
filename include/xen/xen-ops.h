@@ -136,6 +136,22 @@ static inline int xen_remap_domain_mfn_array(struct vm_area_struct *vma,
 			     true);
 }
 
+#if defined(CONFIG_XEN_PV)
+int xen_remap_domain_mfn_array_kernel(unsigned long addr, xen_pfn_t *mfn,
+				     int nr, int *err_ptr, pgprot_t prot,
+				     unsigned int domid);
+#else
+static inline int xen_remap_domain_mfn_array_kernel(unsigned long addr,
+						   xen_pfn_t *mfn,
+						   int nr, int *err_ptr,
+						   pgprot_t prot,
+						   unsigned int domid)
+{
+	BUG();
+	return 0;
+}
+#endif
+
 /* xen_remap_domain_gfn_range() - map a range of foreign frames
  * @vma:     VMA to map the pages into
  * @addr:    Address at which to map the pages
