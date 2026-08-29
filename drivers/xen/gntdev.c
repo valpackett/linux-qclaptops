@@ -68,7 +68,7 @@ struct gntdev_copy_batch {
 	struct gntdev_copy_batch *next;
 };
 
-static unsigned int limit = 64*1024;
+static unsigned int limit = 2048*2048;
 module_param(limit, uint, 0644);
 MODULE_PARM_DESC(limit,
 	"Maximum number of grants that may be mapped by one mapping request");
