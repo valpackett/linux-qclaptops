@@ -2547,6 +2547,22 @@ out:
 }
 EXPORT_SYMBOL_GPL(xen_remap_pfn);
 
+int xen_remap_domain_mfn_array_kernel(unsigned long addr, xen_pfn_t *mfn,
+				     int nr, int *err_ptr, pgprot_t prot,
+				     unsigned int domid)
+{
+	struct vm_area_struct vma = {
+		.vm_flags = VM_PFNMAP | VM_IO,
+		.vm_mm    = &init_mm,
+	};
+
+	if (!xen_pv_domain())
+		return -EOPNOTSUPP;
+
+	return xen_remap_pfn(&vma, addr, mfn, nr, err_ptr, prot, domid, true);
+}
+EXPORT_SYMBOL_GPL(xen_remap_domain_mfn_array_kernel);
+
 #ifdef CONFIG_VMCORE_INFO
 phys_addr_t paddr_vmcoreinfo_note(void)
 {

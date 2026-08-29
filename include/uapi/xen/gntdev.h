@@ -312,4 +312,24 @@ struct ioctl_gntdev_dmabuf_imp_release {
 	__u32 reserved;
 };
 
+/*
+ * This will assign @eventfd to fire a notification when the dma-buf with the
+ * file descriptor @buf_fd gets released. This is only valid for buffers
+ * created with IOCTL_GNTDEV_DMABUF_EXP_FROM_REFS.
+ *
+ * If the buffer with the file descriptor @buf_fd does not exist or the file
+ * descriptor @eventfd does not exist, then -EBADF is returned.
+ * If the file descriptor @buf_fd is not a DMA-BUF or the file descriptor
+ * @eventfd is not an eventfd, -EINVAL is returned.
+ * If @buf_fd already has an assigned release eventfd, -EBUSY is returned.
+ */
+#define IOCTL_GNTDEV_DMABUF_EXP_SET_RELEASE_EVENTFD \
+	_IOC(_IOC_NONE, 'G', 13, \
+	     sizeof(struct ioctl_gntdev_dmabuf_exp_set_release_eventfd))
+struct ioctl_gntdev_dmabuf_exp_set_release_eventfd {
+	/* IN parameters */
+	__u32 buf_fd;
+	__u32 eventfd;
+};
+
 #endif /* __LINUX_PUBLIC_GNTDEV_H__ */

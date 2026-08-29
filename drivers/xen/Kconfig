@@ -89,6 +89,15 @@ config XEN_DEV_EVTCHN
 	  firing.
 	  If in doubt, say yes.
 
+config XEN_DEV_EVTCHN_EVENTFD
+	bool "Add eventfd support to the Xen evtchn device"
+	depends on XEN_DEV_EVTCHN && EVENTFD
+	help
+	  Allows a userspace process to register an eventfd which will notify
+	  a Xen event channel when signalled. This can be used by a device
+	  backend to avoid an extra context switch when delivering interrupts
+	  to a guest.
+
 config XEN_BACKEND
 	bool "Backend driver support"
 	default XEN_DOM0

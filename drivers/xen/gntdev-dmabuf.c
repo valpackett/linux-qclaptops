@@ -10,6 +10,7 @@
 
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/eventfd.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-direct.h>
 #include <linux/slab.h>
@@ -53,12 +54,8 @@ struct gntdev_dmabuf {
 	int nr_pages;
 	/* Pages of this buffer (only for dma-buf export). */
 	struct page **pages;
-};
-
-struct gntdev_dmabuf_wait_obj {
-	struct list_head next;
-	struct gntdev_dmabuf *gntdev_dmabuf;
-	struct completion completion;
+	/* Eventfd to notify on release (only for dma-buf export). */
+	struct eventfd_ctx *release_eventfd;
 };
 
 struct gntdev_dmabuf_attachment {
@@ -69,8 +66,6 @@ struct gntdev_dmabuf_attachment {
 struct gntdev_dmabuf_priv {
 	/* List of exported DMA buffers. */
 	struct list_head exp_list;
-	/* List of wait objects. */
-	struct list_head exp_wait_list;
 	/* List of imported DMA buffers. */
 	struct list_head imp_list;
 	/* This is the lock which protects dma_buf_xxx lists. */
@@ -85,114 +80,7 @@ struct gntdev_dmabuf_priv {
 
 /* DMA buffer export support. */
 
-/* Implementation of wait for exported DMA buffer to be released. */
-
 static void dmabuf_exp_release(struct kref *kref);
-
-static struct gntdev_dmabuf_wait_obj *
-dmabuf_exp_wait_obj_new(struct gntdev_dmabuf_priv *priv,
-			struct gntdev_dmabuf *gntdev_dmabuf)
-{
-	struct gntdev_dmabuf_wait_obj *obj;
-
-	obj = kzalloc_obj(*obj);
-	if (!obj) {
-		kref_put(&gntdev_dmabuf->u.exp.refcount, dmabuf_exp_release);
-		return ERR_PTR(-ENOMEM);
-	}
-
-	init_completion(&obj->completion);
-	obj->gntdev_dmabuf = gntdev_dmabuf;
-
-	mutex_lock(&priv->lock);
-	list_add(&obj->next, &priv->exp_wait_list);
-	/* Put our reference and wait for gntdev_dmabuf's release to fire. */
-	kref_put(&gntdev_dmabuf->u.exp.refcount, dmabuf_exp_release);
-	mutex_unlock(&priv->lock);
-	return obj;
-}
-
-static void dmabuf_exp_wait_obj_free(struct gntdev_dmabuf_priv *priv,
-				     struct gntdev_dmabuf_wait_obj *obj)
-{
-	mutex_lock(&priv->lock);
-	list_del(&obj->next);
-	mutex_unlock(&priv->lock);
-	kfree(obj);
-}
-
-static int dmabuf_exp_wait_obj_wait(struct gntdev_dmabuf_wait_obj *obj,
-				    u32 wait_to_ms)
-{
-	if (wait_for_completion_timeout(&obj->completion,
-			msecs_to_jiffies(wait_to_ms)) <= 0)
-		return -ETIMEDOUT;
-
-	return 0;
-}
-
-static void dmabuf_exp_wait_obj_signal(struct gntdev_dmabuf_priv *priv,
-				       struct gntdev_dmabuf *gntdev_dmabuf)
-{
-	struct gntdev_dmabuf_wait_obj *obj;
-
-	list_for_each_entry(obj, &priv->exp_wait_list, next)
-		if (obj->gntdev_dmabuf == gntdev_dmabuf) {
-			pr_debug("Found gntdev_dmabuf in the wait list, wake\n");
-			complete_all(&obj->completion);
-			break;
-		}
-}
-
-static struct gntdev_dmabuf *
-dmabuf_exp_wait_obj_get_dmabuf(struct gntdev_dmabuf_priv *priv, int fd)
-{
-	struct gntdev_dmabuf *gntdev_dmabuf, *ret = ERR_PTR(-ENOENT);
-
-	mutex_lock(&priv->lock);
-	list_for_each_entry(gntdev_dmabuf, &priv->exp_list, next)
-		if (gntdev_dmabuf->fd == fd) {
-			pr_debug("Found gntdev_dmabuf in the wait list\n");
-			kref_get(&gntdev_dmabuf->u.exp.refcount);
-			ret = gntdev_dmabuf;
-			break;
-		}
-	mutex_unlock(&priv->lock);
-	return ret;
-}
-
-static int dmabuf_exp_wait_released(struct gntdev_dmabuf_priv *priv, int fd,
-				    int wait_to_ms)
-{
-	struct gntdev_dmabuf *gntdev_dmabuf;
-	struct gntdev_dmabuf_wait_obj *obj;
-	int ret;
-
-	pr_debug("Will wait for dma-buf with fd %d\n", fd);
-	/*
-	 * Try to find the DMA buffer: if not found means that
-	 * either the buffer has already been released or file descriptor
-	 * provided is wrong.
-	 */
-	gntdev_dmabuf = dmabuf_exp_wait_obj_get_dmabuf(priv, fd);
-	if (IS_ERR(gntdev_dmabuf))
-		return PTR_ERR(gntdev_dmabuf);
-
-	/*
-	 * gntdev_dmabuf still exists and is reference count locked by us now,
-	 * so prepare to wait: allocate wait object and add it to the wait list,
-	 * so we can find it on release.
-	 */
-	obj = dmabuf_exp_wait_obj_new(priv, gntdev_dmabuf);
-	if (IS_ERR(obj))
-		return PTR_ERR(obj);
-
-	ret = dmabuf_exp_wait_obj_wait(obj, wait_to_ms);
-	dmabuf_exp_wait_obj_free(priv, obj);
-	return ret;
-}
-
-/* DMA buffer export support. */
 
 static struct sg_table *
 dmabuf_pages_to_sgt(struct page **pages, unsigned int nr_pages)
@@ -266,8 +154,10 @@ dmabuf_exp_ops_map_dma_buf(struct dma_buf_attachment *attach,
 	pr_debug("Mapping %d pages for dev %p\n", gntdev_dmabuf->nr_pages,
 		 attach->dev);
 
-	if (dir == DMA_NONE || !gntdev_dmabuf_attach)
+	if (dir == DMA_NONE || !gntdev_dmabuf_attach) {
+		pr_err("%s dir %d gntdev_dmabuf_attach %p", __func__, dir, gntdev_dmabuf_attach);
 		return ERR_PTR(-EINVAL);
+	}
 
 	/* Return the cached mapping when possible. */
 	if (gntdev_dmabuf_attach->dir == dir)
@@ -310,7 +200,10 @@ static void dmabuf_exp_release(struct kref *kref)
 	struct gntdev_dmabuf *gntdev_dmabuf =
 		container_of(kref, struct gntdev_dmabuf, u.exp.refcount);
 
-	dmabuf_exp_wait_obj_signal(gntdev_dmabuf->priv, gntdev_dmabuf);
+	if (gntdev_dmabuf->release_eventfd) {
+		eventfd_signal(gntdev_dmabuf->release_eventfd);
+		eventfd_ctx_put(gntdev_dmabuf->release_eventfd);
+	}
 	list_del(&gntdev_dmabuf->next);
 	fput(gntdev_dmabuf->priv->filp);
 	kfree(gntdev_dmabuf);
@@ -337,12 +230,39 @@ static void dmabuf_exp_ops_release(struct dma_buf *dma_buf)
 	mutex_unlock(&priv->lock);
 }
 
+static int dmabuf_exp_ops_mmap(struct dma_buf *dmabuf, struct vm_area_struct *vma)
+{
+	struct gntdev_dmabuf *g = dmabuf->priv;
+	unsigned long len = vma->vm_end - vma->vm_start;
+	unsigned long uaddr = vma->vm_start;
+	int i, ret;
+
+	if (len != (unsigned long)g->nr_pages << PAGE_SHIFT) {
+		pr_err("len %lu != %lu\n", len, (unsigned long)g->nr_pages << PAGE_SHIFT);
+		return -EINVAL;
+	}
+
+	/* Pick attributes similar to your gntdev export flags */
+	vm_flags_set(vma, VM_DONTEXPAND | VM_DONTDUMP);
+	if (g->u.exp.map->flags & GNTDEV_DMA_FLAG_WC)
+		vma->vm_page_prot = pgprot_writecombine(vma->vm_page_prot);
+
+	for (i = 0; i < g->nr_pages; i++, uaddr += PAGE_SIZE) {
+		ret = vm_insert_page(vma, uaddr, g->pages[i]);
+		if (ret)
+			return ret;
+	}
+	return 0;
+}
+
+
 static const struct dma_buf_ops dmabuf_exp_ops =  {
 	.attach = dmabuf_exp_ops_attach,
 	.detach = dmabuf_exp_ops_detach,
 	.map_dma_buf = dmabuf_exp_ops_map_dma_buf,
 	.unmap_dma_buf = dmabuf_exp_ops_unmap_dma_buf,
 	.release = dmabuf_exp_ops_release,
+	.mmap = dmabuf_exp_ops_mmap,
 };
 
 struct gntdev_dmabuf_export_args {
@@ -410,12 +330,14 @@ dmabuf_exp_alloc_backing_storage(struct gntdev_priv *priv, int dmabuf_flags,
 {
 	struct gntdev_grant_map *map;
 
-	if (unlikely(gntdev_test_page_count(count)))
+	if (unlikely(gntdev_test_page_count(count))) {
+		pr_err("%s gntdev_test_page_count", __func__);
 		return ERR_PTR(-EINVAL);
+	}
 
 	if ((dmabuf_flags & GNTDEV_DMA_FLAG_WC) &&
 	    (dmabuf_flags & GNTDEV_DMA_FLAG_COHERENT)) {
-		pr_debug("Wrong dma-buf flags: 0x%x\n", dmabuf_flags);
+		pr_err("Wrong dma-buf flags: 0x%x\n", dmabuf_flags);
 		return ERR_PTR(-EINVAL);
 	}
 
@@ -447,9 +369,6 @@ static int dmabuf_exp_from_refs(struct gntdev_priv *priv, int flags,
 	mutex_unlock(&priv->lock);
 
 	map->flags |= GNTMAP_host_map;
-#if defined(CONFIG_X86)
-	map->flags |= GNTMAP_device_map;
-#endif
 
 	ret = gntdev_map_grant_pages(map);
 	if (ret < 0)
@@ -596,7 +515,7 @@ dmabuf_imp_to_refs(struct gntdev_dmabuf_priv *priv, struct device *dev,
 	/* Check that we have zero offset. */
 	if (sgt->sgl->offset) {
 		ret = ERR_PTR(-EINVAL);
-		pr_debug("DMA buffer has %d bytes offset, user-space expects 0\n",
+		pr_err("DMA buffer has %d bytes offset, user-space expects 0\n",
 			 sgt->sgl->offset);
 		goto fail_unmap;
 	}
@@ -604,7 +523,7 @@ dmabuf_imp_to_refs(struct gntdev_dmabuf_priv *priv, struct device *dev,
 	/* Check number of pages that imported buffer has. */
 	if (attach->dmabuf->size != gntdev_dmabuf->nr_pages << PAGE_SHIFT) {
 		ret = ERR_PTR(-EINVAL);
-		pr_debug("DMA buffer has %zu pages, user-space expects %d\n",
+		pr_err("DMA buffer has %zu pages, user-space expects %d\n",
 			 attach->dmabuf->size, gntdev_dmabuf->nr_pages);
 		goto fail_unmap;
 	}
@@ -728,15 +647,17 @@ long gntdev_ioctl_dmabuf_exp_from_refs(struct gntdev_priv *priv,
 	long ret;
 
 	if (xen_pv_domain()) {
-		pr_debug("Cannot provide dma-buf in a PV domain\n");
+		pr_err("Cannot provide dma-buf in a PV domain\n");
 		return -EINVAL;
 	}
 
 	if (copy_from_user(&op, u, sizeof(op)) != 0)
 		return -EFAULT;
 
-	if (unlikely(gntdev_test_page_count(op.count)))
+	if (unlikely(gntdev_test_page_count(op.count))) {
+		pr_err("%s gntdev_test_page_count", __func__);
 		return -EINVAL;
+	}
 
 	refs = kzalloc_objs(*refs, op.count);
 	if (!refs)
@@ -760,16 +681,54 @@ out:
 	return ret;
 }
 
-long gntdev_ioctl_dmabuf_exp_wait_released(struct gntdev_priv *priv,
-					   struct ioctl_gntdev_dmabuf_exp_wait_released __user *u)
+static struct gntdev_dmabuf *
+gntdev_get_exp_dmabuf_locked(struct gntdev_dmabuf_priv *priv, int fd)
 {
-	struct ioctl_gntdev_dmabuf_exp_wait_released op;
+	struct gntdev_dmabuf *gntdev_dmabuf, *ret = ERR_PTR(-ENOENT);
+	struct dma_buf *dmabuf;
+
+	lockdep_assert_held(&priv->lock);
+
+	dmabuf = dma_buf_get(fd);
+	if (IS_ERR(dmabuf))
+		return ERR_CAST(dmabuf);
+
+	list_for_each_entry(gntdev_dmabuf, &priv->exp_list, next)
+		if (gntdev_dmabuf->dmabuf == dmabuf) {
+			ret = gntdev_dmabuf;
+			break;
+		}
+
+	dma_buf_put(dmabuf);
+	return ret;
+}
+
+long gntdev_ioctl_dmabuf_exp_set_release_eventfd(struct gntdev_priv *priv,
+						struct ioctl_gntdev_dmabuf_exp_set_release_eventfd __user *u)
+{
+	struct ioctl_gntdev_dmabuf_exp_set_release_eventfd op;
+	struct gntdev_dmabuf *gntdev_dmabuf;
+	struct eventfd_ctx *ev_fd_ctx;
 
 	if (copy_from_user(&op, u, sizeof(op)) != 0)
 		return -EFAULT;
 
-	return dmabuf_exp_wait_released(priv->dmabuf_priv, op.fd,
-					op.wait_to_ms);
+	guard(mutex)(&priv->dmabuf_priv->lock);
+
+	gntdev_dmabuf = gntdev_get_exp_dmabuf_locked(priv->dmabuf_priv,
+						    op.buf_fd);
+	if (IS_ERR(gntdev_dmabuf))
+		return PTR_ERR(gntdev_dmabuf);
+
+	if (gntdev_dmabuf->release_eventfd)
+		return -EBUSY;
+
+	ev_fd_ctx = eventfd_ctx_fdget(op.eventfd);
+	if (IS_ERR(ev_fd_ctx))
+		return PTR_ERR(ev_fd_ctx);
+
+	gntdev_dmabuf->release_eventfd = ev_fd_ctx;
+	return 0;
 }
 
 long gntdev_ioctl_dmabuf_imp_to_refs(struct gntdev_priv *priv,
@@ -782,8 +741,10 @@ long gntdev_ioctl_dmabuf_imp_to_refs(struct gntdev_priv *priv,
 	if (copy_from_user(&op, u, sizeof(op)) != 0)
 		return -EFAULT;
 
-	if (unlikely(gntdev_test_page_count(op.count)))
+	if (unlikely(gntdev_test_page_count(op.count))) {
+		pr_err("%s gntdev_test_page_count", __func__);
 		return -EINVAL;
+	}
 
 	gntdev_dmabuf = dmabuf_imp_to_refs(priv->dmabuf_priv,
 					   priv->dma_dev, op.fd,
@@ -824,7 +785,6 @@ struct gntdev_dmabuf_priv *gntdev_dmabuf_init(struct file *filp)
 
 	mutex_init(&priv->lock);
 	INIT_LIST_HEAD(&priv->exp_list);
-	INIT_LIST_HEAD(&priv->exp_wait_list);
 	INIT_LIST_HEAD(&priv->imp_list);
 
 	priv->filp = filp;

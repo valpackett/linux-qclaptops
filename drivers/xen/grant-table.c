@@ -286,12 +286,44 @@ static int get_free_entries_seq(unsigned int count)
 		ret = get_free_seq(count);
 		if (ret >= 0)
 			goto out;
-		ret = gnttab_expand(count - get_seq_entry_count());
+		if (gnttab_last_free == gnttab_size - 1)
+			ret = gnttab_expand(count - get_seq_entry_count());
+		else
+			ret = gnttab_expand(count);
 		if (ret < 0)
 			goto out;
 	}
 
 	ret = *gnttab_free_tail_ptr;
+
+	/*
+	 * The tail of the free list is maintained lazily, so it can be stale
+	 * (e.g. the entry referencing the start of the tail might have been
+	 * re-used, or the tail wasn't updated when the table was grown).
+	 * Verify it against the bitmap before allocating from it.
+	 */
+	if (ret >= gnttab_size || count > gnttab_size - ret ||
+		    find_next_zero_bit(gnttab_free_bitmap, ret + count, ret) !=
+		    ret + count) {
+		ret = get_free_seq(count);
+		if (ret >= 0)
+			goto out;
+
+		/*
+		 * The free grants are too fragmented: grow the grant table
+		 * and rebuild. This can't fail, as the new entries are
+		 * consecutive.
+		 */
+		ret = gnttab_expand(count - get_seq_entry_count());
+		if (ret < 0)
+			goto out;
+
+		ret = get_free_seq(count);
+		if (WARN_ON(ret < 0))
+			goto out;
+		goto out;
+	}
+
 	*gnttab_free_tail_ptr = gnttab_entry(ret + count - 1);
 	gnttab_free_count -= count;
 	if (!gnttab_free_count)
@@ -756,6 +788,7 @@ static int grow_gnttab_list(unsigned int more_frames)
 	unsigned int new_nr_grant_frames, extra_entries, i;
 	unsigned int nr_glist_frames, new_nr_glist_frames;
 	unsigned int grefs_per_frame;
+	grant_ref_t last_free = gnttab_last_free;
 
 	grefs_per_frame = gnttab_interface->grefs_per_grant_frame;
 
@@ -773,7 +806,7 @@ static int grow_gnttab_list(unsigned int more_frames)
 	gnttab_set_free(gnttab_size, extra_entries);
 
 	if (!gnttab_free_tail_ptr)
-		gnttab_free_tail_ptr = __gnttab_entry(gnttab_size);
+		gnttab_free_tail_ptr = __gnttab_entry(last_free);
 
 	nr_grant_frames = new_nr_grant_frames;
 	gnttab_size += extra_entries;

@@ -171,6 +171,17 @@ config VIRTIO_MMIO_CMDLINE_DEVICES
 
 	 If unsure, say 'N'.
 
+config VIRTIO_MMIO_XENBUS
+	tristate "Memory mapped virtio devices instantiation via Xen bus"
+	depends on VIRTIO_MMIO && XEN
+	select XEN_XENBUS_FRONTEND
+	help
+	 Allow virtio-mmio devices instantiation for Xen guests via xenbus,
+	 intended to work with PV/PVH domains on x86_64 machines. This
+	 allows the Xen hypervisor to control the device lifecycle.
+
+	 If unsure, say 'N'.
+
 config VIRTIO_DMA_SHARED_BUFFER
 	tristate
 	depends on DMA_SHARED_BUFFER
