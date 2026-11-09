@@ -295,6 +295,35 @@ static int get_free_entries_seq(unsigned int count)
 	}
 
 	ret = *gnttab_free_tail_ptr;
+
+	/*
+	 * The tail of the free list is maintained lazily, so it can be stale
+	 * (e.g. the entry referencing the start of the tail might have been
+	 * re-used, or the tail wasn't updated when the table was grown).
+	 * Verify it against the bitmap before allocating from it.
+	 */
+	if (ret >= gnttab_size || count > gnttab_size - ret ||
+		    find_next_zero_bit(gnttab_free_bitmap, ret + count, ret) !=
+		    ret + count) {
+		ret = get_free_seq(count);
+		if (ret >= 0)
+			goto out;
+
+		/*
+		 * The free grants are too fragmented: grow the grant table
+		 * and rebuild. This can't fail, as the new entries are
+		 * consecutive.
+		 */
+		ret = gnttab_expand(count - get_seq_entry_count());
+		if (ret < 0)
+			goto out;
+
+		ret = get_free_seq(count);
+		if (WARN_ON(ret < 0))
+			goto out;
+		goto out;
+	}
+
 	*gnttab_free_tail_ptr = gnttab_entry(ret + count - 1);
 	gnttab_free_count -= count;
 	if (!gnttab_free_count)
