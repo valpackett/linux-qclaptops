@@ -330,6 +330,18 @@ config PCIE_QCOM
 	  PCIe controller uses the DesignWare core plus Qualcomm-specific
 	  hardware wrappers.
 
+config PCIE_QCOM_USB4
+	bool "Qualcomm PCIe root complex behind a USB4 host router"
+	depends on OF && (ARCH_QCOM || COMPILE_TEST)
+	depends on PCI_MSI
+	select PCIE_DW_HOST
+	help
+	  Say Y here to support the PCIe root complexes of Qualcomm Glymur
+	  that carry the PCIe tunnels of its USB4 host routers. They are
+	  started and stopped by the USB4 host router driver as devices are
+	  plugged in, and are needed for the PCIe devices of USB4 and
+	  Thunderbolt docks, drive enclosures and graphics enclosures.
+
 config PCIE_QCOM_EP
 	tristate "Qualcomm PCIe controller (endpoint mode)"
 	depends on OF && (ARCH_QCOM || COMPILE_TEST)
