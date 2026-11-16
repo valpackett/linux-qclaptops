@@ -27,8 +27,19 @@
 /* Time the device needs after RST_N is released before it answers on I2C. */
 #define WL2868C_STARTUP_US		1000
 
+struct wl2868c;
+
+struct wl286xc_config {
+	const struct regulator_desc *regulators;
+	int n_regulators;
+	bool has_sys_enable;
+	int (*check_chip_id)(const struct device*, struct wl2868c*);
+	int (*enable_control_supply)(struct device *);
+};
+
 struct wl2868c {
 	struct regmap *regmap;
+	const struct wl286xc_config *config;
 	/* LDO enable bits owned by consumers, in WL2868C_LDO_ENABLE layout. */
 	unsigned int enabled;
 	/* Protects enabled. */
@@ -39,7 +50,7 @@ static int wl2868c_enable(struct regulator_dev *rdev)
 {
 	struct wl2868c *chip = rdev_get_drvdata(rdev);
 	unsigned int bits = rdev->desc->enable_mask;
-	unsigned int ldos;
+	unsigned int ldos, sys_en;
 	int ret;
 
 	guard(mutex)(&chip->lock);
@@ -56,8 +67,8 @@ static int wl2868c_enable(struct regulator_dev *rdev)
 	 * enable; when SYS_EN was clear no output is on at all.
 	 */
 	ldos = (chip->enabled | bits) & WL2868C_LDO_ENABLE_MASK;
-	ret = regmap_write(chip->regmap, WL2868C_LDO_ENABLE,
-			   WL2868C_SYS_ENABLE | ldos);
+	sys_en = chip->config->has_sys_enable ? WL2868C_SYS_ENABLE : 0;
+	ret = regmap_write(chip->regmap, WL2868C_LDO_ENABLE, sys_en | ldos);
 	if (ret)
 		return ret;
 
@@ -70,7 +81,7 @@ static int wl2868c_disable(struct regulator_dev *rdev)
 {
 	struct wl2868c *chip = rdev_get_drvdata(rdev);
 	unsigned int bits = rdev->desc->enable_mask;
-	unsigned int ldos;
+	unsigned int ldos, sys_en;
 	int ret;
 
 	guard(mutex)(&chip->lock);
@@ -88,8 +99,9 @@ static int wl2868c_disable(struct regulator_dev *rdev)
 	 * keeps its own use count unchanged, so dropping the bit here would
 	 * make the next enable() of another output switch this one off.
 	 */
+	sys_en = chip->config->has_sys_enable ? WL2868C_SYS_ENABLE : 0;
 	ret = regmap_write(chip->regmap, WL2868C_LDO_ENABLE,
-			   ldos ? WL2868C_SYS_ENABLE | ldos : 0);
+			   ldos ? sys_en | ldos : 0);
 	if (ret)
 		return ret;
 
@@ -101,9 +113,12 @@ static int wl2868c_disable(struct regulator_dev *rdev)
 static int wl2868c_is_enabled(struct regulator_dev *rdev)
 {
 	struct wl2868c *chip = rdev_get_drvdata(rdev);
-	unsigned int mask = WL2868C_SYS_ENABLE | rdev->desc->enable_mask;
+	unsigned int mask = rdev->desc->enable_mask;
 	unsigned int value;
 	int ret;
+
+	if (chip->config->has_sys_enable)
+		mask |= WL2868C_SYS_ENABLE;
 
 	ret = regmap_read(chip->regmap, WL2868C_LDO_ENABLE, &value);
 	if (ret)
@@ -122,11 +137,7 @@ static const struct regulator_ops wl2868c_ops = {
 	.is_enabled = wl2868c_is_enabled,
 };
 
-/*
- * LDO1 and LDO2 have a 7-bit voltage selector, the other five have an 8-bit
- * one; all of them step by 8 mV.
- */
-#define WL2868C_LDO(_num, _supply, _min, _n_voltages, _vsel_reg, _mask, _en) { \
+#define WL286xC_LDO(_num, _supply, _min, _step, _n_voltages, _vsel_reg, _mask, _en) { \
 	.name = "ldo" #_num,				\
 	.of_match = "ldo" #_num,			\
 	.regulators_node = "regulators",		\
@@ -136,7 +147,7 @@ static const struct regulator_ops wl2868c_ops = {
 	.ops = &wl2868c_ops,				\
 	.supply_name = _supply,				\
 	.min_uV = _min,					\
-	.uV_step = 8000,				\
+	.uV_step = _step,				\
 	.n_voltages = _n_voltages,			\
 	.vsel_reg = _vsel_reg,				\
 	.vsel_mask = _mask,				\
@@ -144,6 +155,26 @@ static const struct regulator_ops wl2868c_ops = {
 	.enable_mask = _en,				\
 	.enable_time = 150,				\
 }
+
+#define WL2864C_LDO(_num, _supply, _min, _vsel_reg, _en) \
+	WL286xC_LDO(_num, _supply, _min, 12500, 256, _vsel_reg, 0xff, _en)
+
+static const struct regulator_desc wl2864c_regulators[] = {
+	WL2864C_LDO(1, "vin1", 600000, 0x03, BIT(0)),
+	WL2864C_LDO(2, "vin1", 600000, 0x04, BIT(1)),
+	WL2864C_LDO(3, "vin2", 1200000, 0x05, BIT(2)),
+	WL2864C_LDO(4, "vin2", 1200000, 0x06, BIT(3)),
+	WL2864C_LDO(5, "vin2", 1200000, 0x07, BIT(4)),
+	WL2864C_LDO(6, "vin2", 1200000, 0x08, BIT(5)),
+	WL2864C_LDO(7, "vin2", 1200000, 0x09, BIT(6)),
+};
+
+/*
+ * LDO1 and LDO2 have a 7-bit voltage selector, the other five have an 8-bit
+ * one; all of them step by 8 mV.
+ */
+#define WL2868C_LDO(_num, _supply, _min, _n_voltages, _vsel_reg, _mask, _en) \
+	WL286xC_LDO(_num, _supply, _min, 8000, _n_voltages, _vsel_reg, _mask, _en)
 
 static const struct regulator_desc wl2868c_regulators[] = {
 	WL2868C_LDO(1, "vin12", 496000, 128, 0x03, 0x7f, BIT(0)),
@@ -187,14 +218,42 @@ static int wl2868c_enable_control_supply(struct device *dev)
 	return 0;
 }
 
+static int wl2868c_check_chip_id(const struct device *dev, struct wl2868c *chip)
+{
+	unsigned int id;
+	int ret;
+
+	ret = regmap_read(chip->regmap, WL2868C_DEVICE_ID, &id);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to read device ID\n");
+
+	if (id != WL2868C_DEVICE_ID_VALUE)
+		 return dev_err_probe(dev, -ENODEV, "Unexpected device ID: %#x\n", id);
+
+	return 0;
+}
+
+static const struct wl286xc_config wl2864c_config = {
+	.regulators = wl2864c_regulators,
+	.n_regulators = ARRAY_SIZE(wl2864c_regulators),
+};
+
+static const struct wl286xc_config wl2868c_config = {
+	.regulators = wl2868c_regulators,
+	.n_regulators = ARRAY_SIZE(wl2868c_regulators),
+	.has_sys_enable = true,
+	.check_chip_id = wl2868c_check_chip_id,
+	.enable_control_supply = wl2868c_enable_control_supply,
+};
+
 static int wl2868c_probe(struct i2c_client *client)
 {
 	struct device *dev = &client->dev;
 	struct regulator_config config = { .dev = dev };
 	struct regulator_dev *rdev;
-	struct gpio_desc *reset;
+	struct gpio_desc *reset, *enable;
 	struct wl2868c *chip;
-	unsigned int id, value;
+	unsigned int value;
 	static const u8 no_seq[WL2868C_LDO_SEQ_LEN];
 	int ret, i;
 
@@ -215,15 +274,27 @@ static int wl2868c_probe(struct i2c_client *client)
 	if (IS_ERR(reset))
 		return dev_err_probe(dev, PTR_ERR(reset), "Failed to get reset GPIO\n");
 
+	/*
+	 * wl2864c: EN forces all outputs on to make the device usable w/o I2C
+	 * control, it needs to always be deasserted when I2C is used.
+	 */
+	enable = devm_gpiod_get_optional(dev, "enable", GPIOD_OUT_LOW);
+	if (IS_ERR(enable))
+		return dev_err_probe(dev, PTR_ERR(enable), "Failed to get enable GPIO\n");
+
 	chip->regmap = devm_regmap_init_i2c(client, &wl2868c_regmap_config);
 	config.regmap = chip->regmap;
 	if (IS_ERR(config.regmap))
 		return dev_err_probe(dev, PTR_ERR(config.regmap),
 				     "Failed to create regmap\n");
 
-	ret = wl2868c_enable_control_supply(dev);
-	if (ret)
-		return ret;
+	chip->config = of_device_get_match_data(dev);
+
+	if (chip->config->enable_control_supply) {
+		ret = chip->config->enable_control_supply(dev);
+		if (ret)
+			return ret;
+	}
 
 	if (reset) {
 		fsleep(WL2868C_RESET_RELEASE_US);
@@ -234,11 +305,11 @@ static int wl2868c_probe(struct i2c_client *client)
 		fsleep(WL2868C_STARTUP_US);
 	}
 
-	ret = regmap_read(config.regmap, WL2868C_DEVICE_ID, &id);
-	if (ret)
-		return dev_err_probe(dev, ret, "Failed to read device ID\n");
-	if (id != WL2868C_DEVICE_ID_VALUE)
-		return dev_err_probe(dev, -ENODEV, "Unexpected device ID: %#x\n", id);
+	if (chip->config->check_chip_id) {
+		ret = chip->config->check_chip_id(dev, chip);
+		if (ret)
+			return ret;
+	}
 
 	/*
 	 * LDOx_SEQ[3:0] (0x0a..0x0d) assigns an output to one of the seven
@@ -269,11 +340,12 @@ static int wl2868c_probe(struct i2c_client *client)
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to read the enable register\n");
 
-	if (value & WL2868C_SYS_ENABLE)
+	if (value & WL2868C_SYS_ENABLE || !chip->config->has_sys_enable)
 		chip->enabled = value & WL2868C_LDO_ENABLE_MASK;
 
-	for (i = 0; i < ARRAY_SIZE(wl2868c_regulators); i++) {
-		rdev = devm_regulator_register(dev, &wl2868c_regulators[i], &config);
+	for (i = 0; i < chip->config->n_regulators; i++) {
+		rdev = devm_regulator_register(dev, &chip->config->regulators[i],
+					      &config);
 		if (IS_ERR(rdev))
 			return dev_err_probe(dev, PTR_ERR(rdev),
 					     "Failed to register LDO%d\n", i + 1);
@@ -283,7 +355,8 @@ static int wl2868c_probe(struct i2c_client *client)
 }
 
 static const struct of_device_id wl2868c_of_match[] = {
-	{ .compatible = "willsemi,wl2868c" },
+	{ .compatible = "willsemi,wl2864c", .data = &wl2864c_config },
+	{ .compatible = "willsemi,wl2868c", .data = &wl2868c_config },
 	{ }
 };
 MODULE_DEVICE_TABLE(of, wl2868c_of_match);
