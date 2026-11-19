@@ -621,6 +621,7 @@ int st_nci_discover_se(struct nci_dev *ndev)
 	int se_count = 0;
 	struct st_nci_info *info = nci_get_drvdata(ndev);
 
+	pr_err("DISCOVER_SE: %d\n", info->ndlc->raw_nci);
 	if (info->ndlc->raw_nci)
 		return 0;
 

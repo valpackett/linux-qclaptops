@@ -6,6 +6,7 @@
 
 #include <linux/delay.h>
 #include <linux/device.h>
+#include <linux/clk.h>
 #include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/iopoll.h>
@@ -18,6 +19,7 @@
 #include "hfi_venus.h"
 #include "hfi_venus_io.h"
 #include "firmware.h"
+#include "pm_helpers.h"
 
 #define HFI_MASK_QHDR_TX_TYPE		0xff000000
 #define HFI_MASK_QHDR_RX_TYPE		0x00ff0000
@@ -463,17 +465,75 @@ static int venus_hfi_core_set_resource(struct venus_core *core, u32 id,
 	return 0;
 }
 
+static void venus_dbg_dump_videocc(struct venus_core *core, const char *where)
+{
+	struct device *dev = core->dev;
+	void __iomem *v = ioremap(0xab00000, 0x10000);
+	void __iomem *g = ioremap(0x100000, 0x1f0000);
+
+	if (!v)
+		return;
+
+	dev_info(dev,
+		 "%s: RCG_CMD=%#x RCG_CFG=%#x MVSC=%#x MVS0=%#x MVS1=%#x AHB=%#x IFC_BCR=%#x MVS0_BCR=%#x MVS1_BCR=%#x MVSC_BCR=%#x XO=%#x\n",
+		 where, readl(v + 0x7f0), readl(v + 0x7f4),
+		 readl(v + 0x850), readl(v + 0x890), readl(v + 0x8d0),
+		 readl(v + 0x8f4), readl(v + 0x8f0), readl(v + 0x870),
+		 readl(v + 0x8b0), readl(v + 0x810), readl(v + 0x984));
+	if (g) {
+		dev_info(dev, "%s: GCC VIDEO_AHB=%#x VIDEO_XO=%#x\n", where,
+			 readl(g + 0xb004), readl(g + 0xb040));
+		iounmap(g);
+	}
+	iounmap(v);
+}
+
+static void venus_dbg_reclock_ahb(struct venus_core *core)
+{
+	struct clk *ahb = core->clks[6];
+	void __iomem *v;
+	int ret;
+
+	if (!ahb)
+		return;
+
+	clk_disable_unprepare(ahb);
+
+	v = ioremap(0xab00000, 0x10000);
+	if (v) {
+		dev_info(core->dev, "IFC_BCR before toggle: %#x\n", readl(v + 0x8f0));
+		writel(1, v + 0x8f0);
+		udelay(200);
+		writel(0, v + 0x8f0);
+		udelay(200);
+		dev_info(core->dev, "IFC_BCR after toggle: %#x\n", readl(v + 0x8f0));
+		iounmap(v);
+	}
+
+	ret = clk_set_rate(ahb, 225000000);
+	dev_info(core->dev, "AHB set_rate(225M)=%d rate=%lu\n", ret, clk_get_rate(ahb));
+	ret = clk_prepare_enable(ahb);
+	dev_info(core->dev, "AHB prepare_enable=%d\n", ret);
+}
+
 static int venus_boot_core(struct venus_hfi_device *hdev)
 {
 	struct device *dev = hdev->core->dev;
 	static const unsigned int max_tries = 100;
-	u32 ctrl_status = 0, mask_val = 0;
+	u32 ctrl_init, ctrl_status = 0, mask_val = 0;
 	unsigned int count = 0;
 	void __iomem *cpu_cs_base = hdev->core->cpu_cs_base;
 	void __iomem *wrapper_base = hdev->core->wrapper_base;
+	void __iomem *wrapper_tz_base = hdev->core->base + 0xc0000;
 	int ret = 0;
 
-	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core)) {
+	if (IS_IRIS1(hdev->core)) {
+		mask_val = readl(wrapper_base + WRAPPER_INTR_MASK);
+		dev_info(dev, "venus_boot_core WRAPPER_INTR_MASK before: %x\n", mask_val);
+		mask_val &= ~(WRAPPER_INTR_MASK_A2HWD_BASK |
+			      WRAPPER_INTR_MASK_A2HCPU_MASK);
+		dev_info(dev, "venus_boot_core WRAPPER_INTR_MASK &=: %x\n", mask_val);
+	} else if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core)) {
 		mask_val = readl(wrapper_base + WRAPPER_INTR_MASK);
 		mask_val &= ~(WRAPPER_INTR_MASK_A2HWD_BASK_V6 |
 			      WRAPPER_INTR_MASK_A2HCPU_MASK);
@@ -482,26 +542,107 @@ static int venus_boot_core(struct venus_hfi_device *hdev)
 	}
 
 	writel(mask_val, wrapper_base + WRAPPER_INTR_MASK);
+	dev_info(dev, "venus_boot_core WRAPPER_INTR_MASK readback: %x\n",
+		 readl(wrapper_base + WRAPPER_INTR_MASK));
 	if (IS_V1(hdev->core))
 		writel(1, cpu_cs_base + CPU_CS_SCIACMDARG3);
 
-	writel(BIT(VIDC_CTRL_INIT_CTRL_SHIFT), cpu_cs_base + VIDC_CTRL_INIT);
+	dev_info(dev, "CPU_CS_AHB_BRIDGE_SYNC_RESET before: %x\n",
+		 readl(cpu_cs_base + CPU_CS_AHB_BRIDGE_SYNC_RESET));
+	writel(CORE_BRIDGE_SW_RESET | CORE_BRIDGE_HW_RESET_DISABLE,
+	       cpu_cs_base + CPU_CS_AHB_BRIDGE_SYNC_RESET);
+	writel(CORE_BRIDGE_HW_RESET_DISABLE,
+	       cpu_cs_base + CPU_CS_AHB_BRIDGE_SYNC_RESET);
+	writel(0, cpu_cs_base + CPU_CS_AHB_BRIDGE_SYNC_RESET);
+	dev_info(dev, "CPU_CS_AHB_BRIDGE_SYNC_RESET after: %x\n",
+		 readl(cpu_cs_base + CPU_CS_AHB_BRIDGE_SYNC_RESET));
+
+	/* Test 1: force the AHB branch and retry interface BCR bit 2. */
+	{
+		void __iomem *v = ioremap(0xab00000, 0x10000);
+		u32 val;
+
+		if (v) {
+			val = readl(v + 0x8f4);
+			writel(val | BIT(0), v + 0x8f4);
+			dev_info(dev, "direct AHB 0x8f4: %#x -> %#x\n",
+				 val, readl(v + 0x8f4));
+
+			val = readl(v + 0x8f0);
+			writel(val | BIT(2), v + 0x8f0);
+			udelay(200);
+			writel(val & ~BIT(2), v + 0x8f0);
+			udelay(200);
+			dev_info(dev, "IFC bit2 toggle: %#x -> %#x, AHB=%#x\n",
+				 val, readl(v + 0x8f0), readl(v + 0x8f4));
+			iounmap(v);
+		}
+	}
+
+	/* Test 2: clear XTSS reset if it is asserted. */
+	{
+		u32 val = readl(wrapper_tz_base + WRAPPER_TZ_XTSS_SW_RESET);
+
+		if (val & WRAPPER_XTSS_SW_RESET_BIT) {
+			writel(val & ~WRAPPER_XTSS_SW_RESET_BIT,
+			       wrapper_tz_base + WRAPPER_TZ_XTSS_SW_RESET);
+			udelay(200);
+		}
+		dev_info(dev, "XTSS reset: %#x -> %#x\n", val,
+			 readl(wrapper_tz_base + WRAPPER_TZ_XTSS_SW_RESET));
+	}
+
+	/* Test 3: disable CPU clock gating for the boot attempt. */
+	writel(1, wrapper_base + WRAPPER_CPU_CGC_DIS);
+	dev_info(dev, "CPU_CGC_DIS forced: %#x\n",
+		 readl(wrapper_base + WRAPPER_CPU_CGC_DIS));
+
+	ctrl_init = BIT(VIDC_CTRL_INIT_CTRL_SHIFT);
+	dev_info(dev, "ctrl_status before: %x\n",
+		 readl(cpu_cs_base + CPU_CS_SCIACMDARG0));
+	venus_dbg_dump_videocc(hdev->core, "pre ctrl init");
+	dev_info(dev, "VIDC_CTRL_INIT before: %x, gonna write %x\n",
+		 readl(cpu_cs_base + VIDC_CTRL_INIT), ctrl_init);
+	writel(0x1, cpu_cs_base + CPU_CS_SCIACMDARG3);
+	writel(ctrl_init, cpu_cs_base + VIDC_CTRL_INIT);
+	writel(0x1, cpu_cs_base + CPU_CS_SCIACMDARG3);
+	dev_info(dev, "VIDC_CTRL_INIT readback: %x\n",
+		 readl(cpu_cs_base + VIDC_CTRL_INIT));
+
+	/* Test 4: give firmware a short window before polling. */
+	usleep_range(1000, 2000);
+
 	while (!ctrl_status && count < max_tries) {
 		ctrl_status = readl(cpu_cs_base + CPU_CS_SCIACMDARG0);
+		if (!(count % 10))
+			dev_info(dev, "ctrl_status try %d: %x\n", count, ctrl_status);
 		if ((ctrl_status & CPU_CS_SCIACMDARG0_ERROR_STATUS_MASK) == 4) {
 			dev_err(dev, "invalid setting for UC_REGION\n");
 			ret = -EINVAL;
 			break;
 		}
-
 		usleep_range(500, 1000);
 		count++;
 	}
 
-	if (count >= max_tries)
+	if (count >= max_tries) {
+		dev_err(dev, "venus boot timed out, ctrl_status=%#x\n", ctrl_status);
 		ret = -ETIMEDOUT;
+	}
 
-	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core) || IS_AR50_LITE(hdev->core)) {
+	dev_info(dev, "venus_boot_core WRAPPER_CPU_STATUS: %x\n",
+		 readl(wrapper_base + WRAPPER_CPU_STATUS));
+	dev_info(dev, "WRAPPER_CORE_POWER_STATUS: %x\n", readl(wrapper_base + 0x80));
+	dev_info(dev, "WRAPPER_CPU_AXI_HALT: %x\n", readl(wrapper_base + 0x2008));
+	dev_info(dev, "WRAPPER_CPU_AXI_HALT_STATUS: %x\n", readl(wrapper_base + 0x200c));
+	dev_info(dev, "WRAPPER_CPU_CGC_DIS: %x\n", readl(wrapper_base + 0x2010));
+	dev_info(dev, "WRAPPER_TZ_CPU_STATUS: %x\n", readl(wrapper_tz_base + 0x10));
+	dev_info(dev, "WRAPPER_TZ_CTL_AXI_CLOCK_CONFIG: %x\n", readl(wrapper_tz_base + 0x14));
+	dev_info(dev, "WRAPPER_TZ_QNS4PDXFIFO_RESET: %x\n", readl(wrapper_tz_base + 0x18));
+	venus_dbg_dump_videocc(hdev->core, "post timeout");
+
+	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core) ||
+	    IS_AR50_LITE(hdev->core)) {
 		writel(0x1, cpu_cs_base + CPU_CS_H2XSOFTINTEN_V6);
 
 		if (!IS_AR50_LITE(hdev->core))
@@ -535,6 +676,7 @@ static int venus_run(struct venus_hfi_device *hdev)
 	struct device *dev = hdev->core->dev;
 	void __iomem *cpu_cs_base = hdev->core->cpu_cs_base;
 	int ret;
+	dev_info(dev, "cs_base: %p\n", cpu_cs_base);
 
 	/*
 	 * Re-program all of the registers that get reset as a result of
@@ -549,9 +691,24 @@ static int venus_run(struct venus_hfi_device *hdev)
 	if (hdev->sfr.da)
 		writel(hdev->sfr.da, cpu_cs_base + SFR_ADDR);
 
+	if (IS_IRIS1(hdev->core)) {
+		writel(hdev->ifaceq_table.da,
+		       cpu_cs_base + CPU_CS_DSP_QTBL_ADDR);
+		writel(hdev->ifaceq_table.da,
+		       cpu_cs_base + CPU_CS_DSP_UC_REGION_ADDR);
+		writel(SHARED_QSIZE,
+		       cpu_cs_base + CPU_CS_DSP_UC_REGION_SIZE);
+		dev_info(dev, "readback: UC_REGION_ADDR: %x\n", readl(cpu_cs_base + UC_REGION_ADDR));
+		dev_info(dev, "readback: UC_REGION_SIZE: %x\n", readl(cpu_cs_base + UC_REGION_SIZE));
+		dev_info(dev, "readback: CPU_CS_DSP_QTBL_ADDR: %x\n", readl(cpu_cs_base + CPU_CS_DSP_QTBL_ADDR));
+		dev_info(dev, "readback: CPU_CS_DSP_UC_REGION_ADDR: %x\n", readl(cpu_cs_base + CPU_CS_DSP_UC_REGION_ADDR));
+		dev_info(dev, "readback: CPU_CS_SCIACMDARG1: %x\n", readl(cpu_cs_base + CPU_CS_SCIACMDARG1));
+		dev_info(dev, "readback: CPU_CS_SCIACMDARG2: %x\n", readl(cpu_cs_base + CPU_CS_SCIACMDARG2));
+	}
+
 	ret = venus_boot_core(hdev);
 	if (ret) {
-		dev_err(dev, "failed to reset venus core\n");
+		dev_err(dev, "failed to reset venus core: %d\n", ret);
 		return ret;
 	}
 
@@ -571,7 +728,8 @@ static int venus_halt_axi(struct venus_hfi_device *hdev)
 	u32 mask_val;
 	int ret;
 
-	if (IS_AR50_LITE(hdev->core))
+	/* VPU5 powers down after the firmware/SCM suspend handshake. */
+	if (IS_IRIS1(hdev->core) || IS_AR50_LITE(hdev->core))
 		return 0;
 
 	if (IS_IRIS2(hdev->core) || IS_IRIS2_1(hdev->core)) {
@@ -673,6 +831,27 @@ static int venus_power_on(struct venus_hfi_device *hdev)
 	ret = venus_set_hw_state_resume(hdev->core);
 	if (ret)
 		goto err;
+
+	/*
+	 * The TZ video-state resume can gate the Iris clocks again. Re-init
+	 * the runtime resources after it and before touching the wrapper.
+	 */
+	if (IS_IRIS1(hdev->core) && hdev->core->state == CORE_UNINIT &&
+	    hdev->core->pm_ops->core_power) {
+		ret = hdev->core->pm_ops->core_power(hdev->core, POWER_OFF);
+		dev_info(hdev->core->dev, "core_power(POWER_OFF): %x\n", ret);
+		if (!ret) {
+			ret = hdev->core->pm_ops->core_power(hdev->core, POWER_ON);
+			dev_info(hdev->core->dev, "core_power(POWER_ON): %x\n", ret);
+		}
+		if (!ret) {
+			venus_dbg_reclock_ahb(hdev->core);
+			venus_dbg_dump_videocc(hdev->core, "post AHB reclock");
+		}
+
+		if (ret)
+			goto err_suspend;
+	}
 
 	ret = venus_run(hdev);
 	if (ret)
@@ -947,6 +1126,7 @@ static int venus_sys_set_default_properties(struct venus_hfi_device *hdev)
 {
 	struct device *dev = hdev->core->dev;
 	const struct venus_resources *res = hdev->core->res;
+	bool fw_low_power = venus_fw_low_power_mode && !IS_IRIS1(hdev->core);
 	int ret;
 
 	ret = venus_sys_set_debug(hdev, venus_fw_debug);
@@ -960,10 +1140,14 @@ static int venus_sys_set_default_properties(struct venus_hfi_device *hdev)
 			dev_warn(dev, "setting idle response ON failed (%d)\n", ret);
 	}
 
-	ret = venus_sys_set_power_control(hdev, venus_fw_low_power_mode);
+	/*
+	 * IRIS1 keeps the video/CVP domains in software control until the
+	 * matching GDSC handoff is implemented.
+	 */
+	ret = venus_sys_set_power_control(hdev, fw_low_power);
 	if (ret)
-		dev_warn(dev, "setting hw power collapse ON failed (%d)\n",
-			 ret);
+		dev_warn(dev, "setting hw power collapse %s failed (%d)\n",
+			 fw_low_power ? "ON" : "OFF", ret);
 
 	/* For specific venus core, it is mandatory to set the UBWC configuration */
 	if (res->ubwc_conf) {
@@ -1149,6 +1333,11 @@ static irqreturn_t venus_isr(struct venus_core *core)
 		    status & WRAPPER_INTR_STATUS_A2HWD_MASK_V4_LITE ||
 		    status & CPU_CS_SCIACMDARG0_INIT_IDLE_MSG_MASK)
 			hdev->irq_status = status;
+	} else if (IS_IRIS1(core)) {
+		if (status & WRAPPER_INTR_STATUS_A2H_MASK ||
+		    status & WRAPPER_INTR_STATUS_A2HWD_MASK ||
+		    status & CPU_CS_SCIACMDARG0_INIT_IDLE_MSG_MASK)
+			hdev->irq_status = status;
 	} else if (IS_IRIS2(core) || IS_IRIS2_1(core)) {
 		if (status & WRAPPER_INTR_STATUS_A2H_MASK ||
 		    status & WRAPPER_INTR_STATUS_A2HWD_MASK_V6 ||
@@ -1161,7 +1350,8 @@ static irqreturn_t venus_isr(struct venus_core *core)
 			hdev->irq_status = status;
 	}
 	writel(1, cpu_cs_base + CPU_CS_A2HSOFTINTCLR);
-	if (!(IS_IRIS2(core) || IS_IRIS2_1(core) || IS_AR50_LITE(core)))
+	if (!(IS_IRIS1(core) || IS_IRIS2(core) || IS_IRIS2_1(core) ||
+	      IS_AR50_LITE(core)))
 		writel(status, wrapper_base + WRAPPER_INTR_CLEAR);
 
 	return IRQ_WAKE_THREAD;

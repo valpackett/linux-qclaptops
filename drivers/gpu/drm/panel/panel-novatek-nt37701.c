@@ -538,6 +538,7 @@ static int nt37701_panel_probe(struct mipi_dsi_device *dsi)
 	dsi->mode_flags = MIPI_DSI_MODE_NO_EOT_PACKET | MIPI_DSI_CLOCK_NON_CONTINUOUS;
 
 	ctx->panel.prepare_prev_first = true;
+	ctx->panel.self_refresh = true;
 
 	ctx->panel.backlight = nt37701_panel_create_backlight(dsi);
 	if (IS_ERR(ctx->panel.backlight))

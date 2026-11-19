@@ -59,6 +59,8 @@ struct fsa4480 {
 	struct typec_mux_dev *mux;
 
 	struct regmap *regmap;
+	struct regulator *vcc;
+	bool vcc_on;
 
 	struct typec_mux *codec;
 	struct typec_switch *codec_switch;
@@ -79,11 +81,71 @@ static const struct regmap_config fsa4480_regmap_config = {
 	.disable_locking = true,
 };
 
+/*
+ * The switch part is powered from vcc and its registers are volatile, so this
+ * has to be re-applied after every power cycle.
+ */
+static const struct reg_sequence fsa4480_defaults[] = {
+	{ FSA4480_SLOW_L, 0x00 },
+	{ FSA4480_SLOW_R, 0x00 },
+	{ FSA4480_SLOW_MIC, 0x00 },
+	{ FSA4480_SLOW_SENSE, 0x00 },
+	{ FSA4480_SLOW_GND, 0x00 },
+	{ FSA4480_DELAY_L_R, 0x00 },
+	{ FSA4480_DELAY_L_MIC, 0x00 },
+	{ FSA4480_DELAY_L_SENSE, 0x00 },
+	{ FSA4480_DELAY_L_AGND, 0x09 },
+	{ FSA4480_SWITCH_SELECT, FSA4480_SEL_USB },
+	{ FSA4480_SWITCH_ENABLE, FSA4480_ENABLE_DEVICE | FSA4480_ENABLE_USB },
+};
+
+static int fsa4480_power_up(struct fsa4480 *fsa)
+{
+	int ret;
+
+	if (!fsa->vcc || fsa->vcc_on)
+		return 0;
+
+	ret = regulator_enable(fsa->vcc);
+	if (ret)
+		return ret;
+
+	fsa->vcc_on = true;
+	fsa->cur_enable = FSA4480_ENABLE_DEVICE | FSA4480_ENABLE_USB;
+
+	ret = regmap_multi_reg_write(fsa->regmap, fsa4480_defaults,
+				     ARRAY_SIZE(fsa4480_defaults));
+	if (ret) {
+		regulator_disable(fsa->vcc);
+		fsa->vcc_on = false;
+	}
+
+	return ret;
+}
+
+static void fsa4480_power_down(struct fsa4480 *fsa)
+{
+	if (!fsa->vcc || !fsa->vcc_on)
+		return;
+
+	regulator_disable(fsa->vcc);
+	fsa->vcc_on = false;
+}
+
+static void fsa4480_power_down_action(void *data)
+{
+	fsa4480_power_down(data);
+}
+
 static int fsa4480_set(struct fsa4480 *fsa)
 {
 	bool reverse = (fsa->orientation == TYPEC_ORIENTATION_REVERSE);
 	u8 enable = FSA4480_ENABLE_DEVICE;
 	u8 sel = 0;
+
+	/* Nothing to program while the switch is powered down */
+	if (fsa->vcc && !fsa->vcc_on)
+		return 0;
 
 	if (fsa->swap_sbu_lanes)
 		reverse = !reverse;
@@ -152,9 +214,14 @@ static int fsa4480_switch_set(struct typec_switch_dev *sw,
 	mutex_lock(&fsa->lock);
 
 	if (fsa->orientation != orientation) {
-		fsa->orientation = orientation;
+		/* Detaching needs no register access, applying one does */
+		if (orientation != TYPEC_ORIENTATION_NONE)
+			ret = fsa4480_power_up(fsa);
 
-		ret = fsa4480_set(fsa);
+		if (!ret) {
+			fsa->orientation = orientation;
+			ret = fsa4480_set(fsa);
+		}
 	}
 
 	mutex_unlock(&fsa->lock);
@@ -173,15 +240,34 @@ static int fsa4480_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *st
 
 	mutex_lock(&fsa->lock);
 
-	if (fsa->mode != state->mode) {
-		fsa->mode = state->mode;
-
-		if (state->alt)
-			fsa->svid = state->alt->svid;
-		else
+	/*
+	 * Keep the switch powered only while something is attached: the jack
+	 * (and mic) detection happens in TYPEC_MODE_AUDIO, which is reported
+	 * here when the Type-C port detects an analog audio accessory.
+	 */
+	if (state->mode == TYPEC_STATE_SAFE) {
+		if (fsa->mode != state->mode) {
+			fsa->mode = state->mode;
 			fsa->svid = 0; // No SVID
 
-		ret = fsa4480_set(fsa);
+			ret = fsa4480_set(fsa);
+		}
+
+		if (!ret)
+			fsa4480_power_down(fsa);
+	} else {
+		ret = fsa4480_power_up(fsa);
+
+		if (!ret && fsa->mode != state->mode) {
+			fsa->mode = state->mode;
+
+			if (state->alt)
+				fsa->svid = state->alt->svid;
+			else
+				fsa->svid = 0; // No SVID
+
+			ret = fsa4480_set(fsa);
+		}
 	}
 
 	mutex_unlock(&fsa->lock);
@@ -279,9 +365,23 @@ static int fsa4480_probe(struct i2c_client *client)
 	if (IS_ERR(fsa->regmap))
 		return dev_err_probe(dev, PTR_ERR(fsa->regmap), "failed to initialize regmap\n");
 
-	ret = devm_regulator_get_enable_optional(dev, "vcc");
-	if (ret && ret != -ENODEV)
-		return dev_err_probe(dev, ret, "Failed to get regulator\n");
+	fsa->vcc = devm_regulator_get_optional(dev, "vcc");
+	if (IS_ERR(fsa->vcc)) {
+		ret = PTR_ERR(fsa->vcc);
+		if (ret != -ENODEV)
+			return dev_err_probe(dev, ret, "Failed to get regulator\n");
+
+		fsa->vcc = NULL;
+	}
+
+	ret = fsa4480_power_up(fsa);
+	if (ret)
+		return dev_err_probe(dev, ret, "Failed to power up\n");
+
+	/* Balance the enable above on every later failure path and on removal */
+	ret = devm_add_action_or_reset(dev, fsa4480_power_down_action, fsa);
+	if (ret)
+		return ret;
 
 	ret = regmap_read(fsa->regmap, FSA4480_DEVICE_ID, &val);
 	if (ret)
@@ -310,19 +410,6 @@ static int fsa4480_probe(struct i2c_client *client)
 	fsa->mode = TYPEC_STATE_SAFE;
 	fsa->orientation = TYPEC_ORIENTATION_NONE;
 
-	/* set default settings */
-	regmap_write(fsa->regmap, FSA4480_SLOW_L, 0x00);
-	regmap_write(fsa->regmap, FSA4480_SLOW_R, 0x00);
-	regmap_write(fsa->regmap, FSA4480_SLOW_MIC, 0x00);
-	regmap_write(fsa->regmap, FSA4480_SLOW_SENSE, 0x00);
-	regmap_write(fsa->regmap, FSA4480_SLOW_GND, 0x00);
-	regmap_write(fsa->regmap, FSA4480_DELAY_L_R, 0x00);
-	regmap_write(fsa->regmap, FSA4480_DELAY_L_MIC, 0x00);
-	regmap_write(fsa->regmap, FSA4480_DELAY_L_SENSE, 0x00);
-	regmap_write(fsa->regmap, FSA4480_DELAY_L_AGND, 0x09);
-	regmap_write(fsa->regmap, FSA4480_SWITCH_SELECT, FSA4480_SEL_USB);
-	regmap_write(fsa->regmap, FSA4480_SWITCH_ENABLE, fsa->cur_enable);
-
 	sw_desc.drvdata = fsa;
 	sw_desc.fwnode = dev_fwnode(dev);
 	sw_desc.set = fsa4480_switch_set;
@@ -346,6 +433,10 @@ static int fsa4480_probe(struct i2c_client *client)
 	}
 
 	i2c_set_clientdata(client, fsa);
+
+	/* No cable yet: wait for the Type-C stack to tell us otherwise */
+	fsa4480_power_down(fsa);
+
 	return 0;
 
 err_unregister_switch:
@@ -369,6 +460,8 @@ static void fsa4480_remove(struct i2c_client *client)
 
 	typec_mux_put(fsa->codec);
 	typec_switch_put(fsa->codec_switch);
+
+	fsa4480_power_down(fsa);
 }
 
 static const struct i2c_device_id fsa4480_table[] = {

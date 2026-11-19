@@ -156,6 +156,19 @@
 			reg = <0x0 0x98900000 0x0 0x1400000>;
 			no-map;
 		};
+
+		qsm_mem: memory@9a500000 {
+			reg = <0x0 0x9a500000 0x0 0x600000>;
+			no-map;
+		};
+
+		venus_mem: venus-mem-region {
+			compatible = "shared-dma-pool";
+			alloc-ranges = <0x0 0x80000000 0x0 0x1a000000>;
+			alignment = <0x0 0x400000>;
+			size = <0x0 0x500000>;
+			no-map;
+		};
 	};
 
 	vled_bl_pw: regulator-vled-bl-pw {

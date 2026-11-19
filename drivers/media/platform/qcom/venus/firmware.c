@@ -20,6 +20,7 @@
 #include "core.h"
 #include "firmware.h"
 #include "hfi_venus_io.h"
+#include "pm_helpers.h"
 
 #define VENUS_PAS_ID			9
 #define VENUS_FW_MEM_SIZE		(6 * SZ_1M)
@@ -59,9 +60,24 @@ int venus_set_hw_state(struct venus_core *core, bool resume)
 	int ret;
 
 	if (core->use_tz) {
+		dev_info(core->dev, "qcom_pas_set_remote_state..\n");
 		ret = qcom_pas_set_remote_state(resume, 0);
+		dev_info(core->dev, "qcom_pas_set_remote_state -> %d ; resume %d\n", ret, resume);
 		if (resume && ret == -EINVAL)
 			ret = 0;
+
+		dev_info(core->dev, "gonna test wrapper..\n");
+		void __iomem *wrapper_base = core->wrapper_base;
+		dev_info(core->dev, "WRAPPER_FW_START_ADDR: %x\n", readl(wrapper_base + WRAPPER_FW_START_ADDR));
+		dev_info(core->dev, "WRAPPER_FW_END_ADDR: %x\n", readl(wrapper_base + WRAPPER_FW_END_ADDR));
+		dev_info(core->dev, "WRAPPER_CPA_START_ADDR: %x\n", readl(wrapper_base + WRAPPER_CPA_START_ADDR));
+		dev_info(core->dev, "WRAPPER_CPA_END_ADDR: %x\n", readl(wrapper_base + WRAPPER_CPA_END_ADDR));
+		dev_info(core->dev, "WRAPPER_A9SS_SW_RESET: %x\n", readl(wrapper_base + WRAPPER_A9SS_SW_RESET));
+		dev_info(core->dev, "WRAPPER_CPU_STATUS: %x\n", readl(wrapper_base + WRAPPER_CPU_STATUS));
+		dev_info(core->dev, "WRAPPER_CPU_CLOCK_CONFIG: %x\n", readl(wrapper_base + WRAPPER_CPU_CLOCK_CONFIG));
+		dev_info(core->dev, "WRAPPER_CPU_CGC_DIS: %x\n", readl(wrapper_base + WRAPPER_CPU_CGC_DIS));
+		dev_info(core->dev, "WRAPPER_INTR_MASK: %x\n", readl(wrapper_base + WRAPPER_INTR_MASK));
+		dev_info(core->dev, "CPU_CS_SCIACMDARG0: %x\n", readl(wrapper_base + CPU_CS_SCIACMDARG0));
 		return ret;
 	}
 
@@ -124,10 +140,12 @@ static int venus_load_fw(struct venus_core *core, const char *fwname,
 		goto err_release_fw;
 	}
 
-	if (core->use_tz)
+	if (core->use_tz) {
+		dev_info(dev, "qcom_mdt_load ..\n");
 		ret = qcom_mdt_load(dev, mdt, fwname, VENUS_PAS_ID,
 				    mem_va, *mem_phys, *mem_size, NULL);
-	else
+		dev_info(dev, "qcom_mdt_load -> %d\n", ret);
+	} else
 		ret = qcom_mdt_load_no_init(dev, mdt, fwname, mem_va,
 					    *mem_phys, *mem_size, NULL);
 
@@ -227,19 +245,24 @@ int venus_boot(struct venus_core *core)
 	if (ret)
 		fwpath = core->res->fwname;
 
+	dev_info(dev, "loading firmware %s\n", fwpath);
 	ret = venus_load_fw(core, fwpath, &mem_phys, &mem_size);
 	if (ret) {
 		dev_err(dev, "fail to load video firmware\n");
 		return -EINVAL;
 	}
+	dev_info(dev, "firmware loaded to %pa size %#zx\n", &mem_phys, mem_size);
 
 	core->fw.mem_size = mem_size;
 	core->fw.mem_phys = mem_phys;
 
-	if (core->use_tz)
+	if (core->use_tz) {
+		dev_info(dev, "qcom_pas_auth_and_reset ..\n");
 		ret = qcom_pas_auth_and_reset(VENUS_PAS_ID);
-	else
+		dev_info(dev, "qcom_pas_auth_and_reset -> %d\n", ret);
+	} else {
 		ret = venus_boot_no_tz(core, mem_phys, mem_size);
+	}
 
 	if (ret)
 		return ret;

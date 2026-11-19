@@ -1921,7 +1921,7 @@ int q6afe_unvote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 
 	ret = apr_send_pkt(afe->apr, pkt);
 	if (ret < 0)
-		dev_err(afe->dev, "AFE failed to unvote (%d)\n", hw_block_id);
+		dev_err(afe->dev, "AFE failed to unvote (%d, 0x%x)\n", hw_block_id, client_handle);
 
 	return ret;
 }

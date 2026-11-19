@@ -657,6 +657,17 @@ static int set_gain(struct gc02m1b *gc02m1b, u16 gain)
 	return cci_write(gc02m1b->regmap, GC02M1B_REG_GAIN_VALUE, temp_gain  & 0x1fff, &ret);
 }
 
+static int gc02m1b_identify_module(struct gc02m1b *gc02m1b);
+
+static void gc02m1b_reset(struct gc02m1b *gc02m1b)
+{
+	/* Pulse the reset line so the sensor always starts from a known state */
+	gpiod_set_value_cansleep(gc02m1b->reset_gpio, 1);
+	usleep_range(1000, 2000);
+	gpiod_set_value_cansleep(gc02m1b->reset_gpio, 0);
+	msleep(41);
+}
+
 static int gc02m1b_enable_streams(struct v4l2_subdev *sd,
 				  struct v4l2_subdev_state *state, u32 pad,
 				  u64 streams_mask)
@@ -670,6 +681,16 @@ static int gc02m1b_enable_streams(struct v4l2_subdev *sd,
 	ret = pm_runtime_resume_and_get(&client->dev);
 	if (ret < 0)
 		return ret;
+
+	/*
+	 * Make sure the sensor is reset regardless of whether runtime PM
+	 * actually power-cycled it, then confirm it responds on the bus.
+	 */
+	gc02m1b_reset(gc02m1b);
+
+	ret = gc02m1b_identify_module(gc02m1b);
+	if (ret)
+		goto err_rpm_put;
 
 	/* Initialize streaming */
 	cci_multi_reg_write(gc02m1b->regmap, gc02m1b_common_regs,
@@ -692,6 +713,10 @@ static int gc02m1b_enable_streams(struct v4l2_subdev *sd,
 	/* Engage */
 	cci_write(gc02m1b->regmap, GC02M1B_REG_PAGE_SELECT, 0x00, &ret);
 	cci_write(gc02m1b->regmap, GC02M1B_REG_OUTPUT, 0x90, &ret);
+	if (ret) {
+		dev_err(&client->dev, "%s failed to start streaming\n", __func__);
+		goto err_rpm_put;
+	}
 
 	return 0;
 
@@ -709,10 +734,8 @@ static int gc02m1b_disable_streams(struct v4l2_subdev *sd,
 	int ret = 0;
 
 	/* Disengage? */
-	/*
-	 * cci_write(gc02m1b->regmap, GC02M1B_REG_PAGE_SELECT, 0x00, &ret);
-	 * cci_write(gc02m1b->regmap, GC02M1B_REG_OUTPUT, 0x00, &ret);
-	 */
+	cci_write(gc02m1b->regmap, GC02M1B_REG_PAGE_SELECT, 0x00, &ret);
+	cci_write(gc02m1b->regmap, GC02M1B_REG_OUTPUT, 0x00, &ret);
 
 	/* Stop sequence unknown, so just turn the power off */
 	pm_runtime_put_autosuspend(&client->dev);
@@ -732,15 +755,16 @@ static int gc02m1b_power_on(struct device *dev)
 		return ret;
 	}
 
+	/* Allow the supplies to ramp up before the clock and reset are used */
+	usleep_range(1000, 2000);
+
 	ret = clk_prepare_enable(gc02m1b->xclk);
 	if (ret) {
 		dev_err(dev, "failed to enable clock\n");
 		goto reg_off;
 	}
 
-	gpiod_set_value_cansleep(gc02m1b->reset_gpio, 0);
-
-	msleep(41);
+	gc02m1b_reset(gc02m1b);
 
 	return 0;
 

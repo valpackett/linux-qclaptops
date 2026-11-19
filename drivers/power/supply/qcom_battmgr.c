@@ -679,8 +679,10 @@ static int qcom_battmgr_bat_get_property(struct power_supply *psy,
 		val->intval = battmgr->info.design_capacity;
 		break;
 	case POWER_SUPPLY_PROP_ENERGY_FULL:
-		if (unit != QCOM_BATTMGR_UNIT_mWh)
+		if (unit != QCOM_BATTMGR_UNIT_mWh) {
+			dev_warn_once(battmgr->dev, "POWER_SUPPLY_PROP_ENERGY_FULL unit %d\n", unit);
 			return -ENODATA;
+		}
 		val->intval = battmgr->info.last_full_capacity;
 		break;
 	case POWER_SUPPLY_PROP_ENERGY_EMPTY:

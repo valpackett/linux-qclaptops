@@ -203,6 +203,9 @@ struct q6voice_session *q6cvp_session_create_v3(enum q6voice_path_type path,
 	cmd.vocproc_mode = VSS_IVOCPROC_VOCPROC_MODE_EC_INT_MIXING;
 	cmd.ec_ref_port_id = VSS_IVOCPROC_PORT_ID_NONE;
 
+	pr_warn("q6voice_session_create v3: TX port 0x%x topo 0x%x (%d)", tx_port, tx_topo, tx_topo);
+	pr_warn("q6voice_session_create v3: RX port 0x%x topo 0x%x (%d)", rx_port, rx_topo, rx_topo);
+
 	return q6voice_session_create(Q6VOICE_SERVICE_CVP, path, &cmd.hdr);
 }
 EXPORT_SYMBOL_GPL(q6cvp_session_create_v3);

@@ -305,12 +305,21 @@
 				min-residency-us = <7000>;
 			};
 
-			domain_ss3: domain-sleep-0 {
+			domain_ss1: domain-sleep-0 {
+				compatible = "domain-idle-state";
+				arm,psci-suspend-param = <0x02000154>;
+				entry-latency-us = <250>;
+				exit-latency-us = <250>;
+				min-residency-us = <7500>;
+			};
+
+			domain_ss3: domain-sleep-1 {
 				compatible = "domain-idle-state";
 				arm,psci-suspend-param = <0x0200c354>;
 				entry-latency-us = <2500>;
 				exit-latency-us = <2500>;
 				min-residency-us = <9000>;
+				system-state;
 			};
 		};
 	};
@@ -474,7 +483,7 @@
 
 		system_pd: power-domain-system {
 			#power-domain-cells = <0>;
-			domain-idle-states = <&domain_ss3>;
+			domain-idle-states = <&domain_ss1>, <&domain_ss3>;
 		};
 	};
 

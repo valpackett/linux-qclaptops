@@ -133,6 +133,11 @@
 			no-map;
 		};
 
+		qsm_mem: memory@9a500000 {
+			reg = <0x0 0x9a500000 0x0 0x100000>;
+			no-map;
+		};
+
 		venus_mem: memory@9a600000 {
 			reg = <0x0 0x9a600000 0x0 0x500000>;
 			no-map;
@@ -593,6 +598,23 @@
 	memory-region = <&gfxsuc_mem>;
 };
 
+&i2c2 {
+	clock-frequency = <400000>;
+
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2c2_active>, <&i2c2_als_active>;
+
+	status = "okay";
+
+	als@39 {
+		// TODO: this should actually be a TCS3430
+		compatible = "avago,apds9960";
+		reg = <0x39>;
+
+		interrupts-extended = <&tlmm 24 IRQ_TYPE_LEVEL_LOW>;
+	};
+};
+
 &mdss {
 	status = "okay";
 };
@@ -1007,6 +1029,14 @@
 		output-low;
 	};
 
+	i2c2_als_active: i2c2-als-active-state {
+		pins = "gpio24";
+		function = "gpio";
+
+		input-enable;
+		bias-disable;
+	};
+
 	cam_indicator_active: cam-indicator-active-state {
 		pins = "gpio25";
 		function = "gpio";
@@ -1037,6 +1067,14 @@
 
 			bias-pull-up;
 		};
+	};
+
+	i2c9_active: i2c9-active-state {
+		pins = "gpio39", "gpio40";
+		function = "qup9";
+
+		bias-pull-up;
+		drive-strength = <2>;
 	};
 
 	uart13_default: uart13-default-state {
@@ -1070,6 +1108,14 @@
 		bias-disable;
 	};
 
+	i2c2_active: i2c2-active-state {
+		pins = "gpio126", "gpio127";
+		function = "qup2";
+
+		bias-pull-up;
+		drive-strength = <2>;
+	};
+
 	pcie2_default: pcie2-default-state {
 		clkreq-n-pins {
 			pins = "gpio176";
@@ -1093,6 +1139,24 @@
 			drive-strength = <2>;
 
 			bias-pull-up;
+		};
+	};
+
+	pcie3_default: pcie3-default-state {
+		clkreq-n-pins {
+			pins = "gpio178";
+			function = "pci_e3";
+
+			drive-strength = <2>;
+			bias-pull-up;
+		};
+
+		perst-n-pins {
+			pins = "gpio179";
+			function = "gpio";
+
+			output-low;
+			bias-pull-down;
 		};
 	};
 
@@ -1169,6 +1233,15 @@
 	status = "okay";
 
 	bluetooth {
+		// Note: For some reason, the ROM version is given as 0x01
+		//       whereas it should be 0x21. This prevents the firmware
+		//       from being found, as these file names depend on the
+		//       rom version. Symlinking
+		//        - qca/crbtfw01.tlv to qca/crbtfw21.tlv
+		//        - qca/crnv01.bin to qca/crnv21.bin
+		//       fixes them. Windows is confirmed to use the 0x21
+		//       files.
+
 		compatible = "qcom,wcn3998-bt";
 
 		vddio-supply = <&vreg_s4a_1p8>;

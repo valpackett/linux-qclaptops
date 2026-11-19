@@ -282,6 +282,8 @@ static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge,
 	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
 	struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
 	struct mipi_dsi_host *host = msm_dsi->host;
+	struct drm_crtc_state *old_crtc_state;
+	struct drm_crtc *crtc;
 	bool is_bonded_dsi = IS_BONDED_DSI();
 	int ret;
 
@@ -290,6 +292,18 @@ static void dsi_mgr_bridge_pre_enable(struct drm_bridge *bridge,
 	/* Do nothing with the host if it is slave-DSI in case of bonded DSI */
 	if (is_bonded_dsi && !IS_MASTER_DSI_LINK(id))
 		return;
+
+	/*
+	 * Leaving self refresh: the DSI host, PHY and panel were kept up while
+	 * idling, so there is nothing to enable, the encoder just resumes
+	 * sending frames.
+	 */
+	crtc = drm_atomic_get_new_crtc_for_encoder(commit, bridge->encoder);
+	if (crtc) {
+		old_crtc_state = drm_atomic_get_old_crtc_state(commit, crtc);
+		if (old_crtc_state && old_crtc_state->self_refresh_active)
+			return;
+	}
 
 	ret = dsi_mgr_bridge_power_on(bridge);
 	if (ret) {
@@ -339,10 +353,27 @@ static void dsi_mgr_bridge_post_disable(struct drm_bridge *bridge,
 	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
 	struct msm_dsi *msm_dsi1 = dsi_mgr_get_dsi(DSI_1);
 	struct mipi_dsi_host *host = msm_dsi->host;
+	struct drm_crtc_state *new_crtc_state;
+	struct drm_crtc *crtc;
 	bool is_bonded_dsi = IS_BONDED_DSI();
 	int ret;
 
 	DBG("id=%d", id);
+
+	/*
+	 * Entering self refresh is not a real power down: the panel keeps
+	 * displaying its own contents and stays enabled (drm_panel skips the
+	 * disable/unprepare), so the link has to stay up as well. Tearing the
+	 * DSI host down here would leave the panel unable to be disabled later
+	 * and would power off the PHY twice (once here, once when the CRTC is
+	 * finally turned off).
+	 */
+	crtc = drm_atomic_get_old_crtc_for_encoder(commit, bridge->encoder);
+	if (crtc) {
+		new_crtc_state = drm_atomic_get_new_crtc_state(commit, crtc);
+		if (new_crtc_state && new_crtc_state->self_refresh_active)
+			return;
+	}
 
 	/*
 	 * Do nothing with the host if it is slave-DSI in case of bonded DSI.
@@ -435,6 +466,35 @@ static enum drm_mode_status dsi_mgr_bridge_mode_valid(struct drm_bridge *bridge,
 	return msm_dsi_host_check_dsc(host, mode);
 }
 
+static int dsi_mgr_bridge_atomic_check(struct drm_bridge *bridge,
+				       struct drm_bridge_state *bridge_state,
+				       struct drm_crtc_state *crtc_state,
+				       struct drm_connector_state *conn_state)
+{
+	int id = dsi_mgr_bridge_get_id(bridge);
+	struct msm_dsi *msm_dsi = dsi_mgr_get_dsi(id);
+
+	if (!crtc_state)
+		return -EINVAL;
+
+	if (!crtc_state->self_refresh_active)
+		return 0;
+
+	/*
+	 * Self refresh means that the DSI link stops sending frames while the
+	 * panel keeps displaying its own contents. That relies on the panel's
+	 * frame memory, which is only in use in command mode: in video mode
+	 * the pixel stream *is* the picture, so it can never be stopped.
+	 */
+	if (msm_dsi_host_get_mode_flags(msm_dsi->host) & MIPI_DSI_MODE_VIDEO) {
+		pr_err("%s: self refresh is not supported in video mode\n",
+		       __func__);
+		return -EINVAL;
+	}
+
+	return 0;
+}
+
 static int dsi_mgr_bridge_attach(struct drm_bridge *bridge,
 				 struct drm_encoder *encoder,
 				 enum drm_bridge_attach_flags flags)
@@ -453,6 +513,7 @@ static const struct drm_bridge_funcs dsi_mgr_bridge_funcs = {
 	.attach = dsi_mgr_bridge_attach,
 	.atomic_pre_enable = dsi_mgr_bridge_pre_enable,
 	.atomic_post_disable = dsi_mgr_bridge_post_disable,
+	.atomic_check = dsi_mgr_bridge_atomic_check,
 	.mode_set = dsi_mgr_bridge_mode_set,
 	.mode_valid = dsi_mgr_bridge_mode_valid,
 };

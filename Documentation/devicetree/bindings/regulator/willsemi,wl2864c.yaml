@@ -62,7 +62,7 @@ examples:
             pinctrl-names = "default";
             pinctrl-0 = <&cam_pmic_en_default>;
 
-            enable-gpios = <&tlmm 62 GPIO_ACTIVE_HIGH>;
+            enable-gpios = <&tlmm 62>;
 
             vin1-supply = <&vreg_s8b_1p256>;
             vin2-supply = <&vreg_bob>;

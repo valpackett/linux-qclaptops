@@ -236,6 +236,42 @@ struct drm_panel_funcs {
 				struct drm_atomic_commit *commit);
 
 	/**
+	 * @enter_self_refresh:
+	 *
+	 * Notify the panel that the display controller is about to stop
+	 * sending frames while the panel keeps displaying its current
+	 * contents. This is called after the last frame has been sent and
+	 * before the controller stops updating the link.
+	 *
+	 * Panels that need to be told about this (for example to switch
+	 * their internal frame memory into a self refresh mode, or to enter
+	 * a low power idle state) should implement this. It can only happen
+	 * for panels that set &drm_panel.self_refresh.
+	 *
+	 * This function is optional.
+	 *
+	 * Return:
+	 *
+	 * Zero on success, a negative error code otherwise.
+	 */
+	int (*enter_self_refresh)(struct drm_panel *panel);
+
+	/**
+	 * @exit_self_refresh:
+	 *
+	 * Notify the panel that the display controller is about to resume
+	 * sending frames. This is called before the first new frame is sent
+	 * and should undo the effect of @enter_self_refresh.
+	 *
+	 * This function is optional.
+	 *
+	 * Return:
+	 *
+	 * Zero on success, a negative error code otherwise.
+	 */
+	int (*exit_self_refresh)(struct drm_panel *panel);
+
+	/**
 	 * @atomic_create_state:
 	 *
 	 * Allocate a pristine, initialized, state for the panel and return
@@ -430,6 +466,18 @@ struct drm_panel {
 	 * the panel is powered up.
 	 */
 	bool prepare_prev_first;
+
+	/**
+	 * @self_refresh:
+	 *
+	 * The panel keeps displaying the last frame on its own (for example a
+	 * MIPI DSI command mode panel with internal frame memory), so the
+	 * display controller may stop sending frames until the next update.
+	 * Panels supporting this set the flag in their probe function. It lets
+	 * the DRM self refresh helpers put the CRTC into self refresh mode
+	 * after a period without any updates.
+	 */
+	bool self_refresh;
 
 	/**
 	 * @prepared:

@@ -40,6 +40,7 @@
 #define DEFAULT_TEARCHECK_SYNC_THRESH_CONTINUE	4
 
 static void dpu_encoder_phys_cmd_enable_te(struct dpu_encoder_phys *phys_enc);
+static void dpu_encoder_phys_cmd_tearcheck_config(struct dpu_encoder_phys *phys_enc);
 
 static bool dpu_encoder_phys_cmd_is_master(struct dpu_encoder_phys *phys_enc)
 {
@@ -161,6 +162,20 @@ static void dpu_encoder_phys_cmd_atomic_mode_set(
 		phys_enc->irq[INTR_IDX_RDPTR] = phys_enc->hw_pp->caps->intr_rdptr;
 
 	phys_enc->irq[INTR_IDX_UNDERRUN] = phys_enc->hw_intf->cap->intr_underrun;
+
+	/*
+	 * The tear check parameters (vsync count, start position, sync
+	 * thresholds) are all derived from the mode, so they have to be
+	 * reprogrammed whenever the mode changes. A plain modeset goes through
+	 * ->disable()/->enable() and gets them from there, but an atomic commit
+	 * can also change the mode while the encoder keeps running (seamless
+	 * frame rate switch, leaving self refresh with a new mode). In that
+	 * case resync the tear check here, otherwise it keeps running with the
+	 * old timings and the first frames are written at the wrong panel scan
+	 * position.
+	 */
+	if (phys_enc->enable_state == DPU_ENC_ENABLED)
+		dpu_encoder_phys_cmd_tearcheck_config(phys_enc);
 }
 
 static int _dpu_encoder_phys_cmd_handle_ppdone_timeout(
@@ -379,8 +394,11 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 	 * frequency divided by the no. of rows (lines) in the LCDpanel.
 	 */
 	vsync_hz = dpu_kms_get_clk_rate(dpu_kms, "vsync");
-	if (!vsync_hz) {
-		DPU_DEBUG_CMDENC(cmd_enc, "invalid - no vsync clock\n");
+	if (!vsync_hz || !mode->vtotal || !drm_mode_vrefresh(mode)) {
+		DPU_DEBUG_CMDENC(cmd_enc,
+				 "invalid params - vsync_hz %lu vtotal %u vrefresh %u\n",
+				 vsync_hz, mode->vtotal,
+				 drm_mode_vrefresh(mode));
 		return;
 	}
 
@@ -388,10 +406,22 @@ static void dpu_encoder_phys_cmd_tearcheck_config(
 				(mode->vtotal * drm_mode_vrefresh(mode));
 
 	/*
-	 * Set the sync_cfg_height to twice vtotal so that if we lose a
-	 * TE event coming from the display TE pin we won't stall immediately
+	 * BIT(20) of INTF_TEAR_SYNC_CONFIG_VSYNC is the same bit that
+	 * dpu_hw_intf_connect_external_te() toggles: with it set the tear check
+	 * is driven by the TE signal coming from the panel, which is what keeps
+	 * the write pointer out of the line the panel is currently scanning.
+	 *
+	 * Only do that when the panel really supplies TE. Otherwise (the vsync
+	 * comes from a DPU watchdog timer, qcom,te-source = "timerN") the tear
+	 * check has to free run on its own vsync, or every kickoff would wait
+	 * for a TE that never arrives.
 	 */
-	tc_cfg.hw_vsync_mode = 1;
+	tc_cfg.hw_vsync_mode = dpu_encoder_panel_provides_te(phys_enc->parent);
+
+	/*
+	 * Set the sync_cfg_height to twice vtotal so that if we lose a TE event
+	 * coming from the display TE pin we won't stall immediately.
+	 */
 	tc_cfg.sync_cfg_height = mode->vtotal * 2;
 	tc_cfg.vsync_init_val = mode->vdisplay;
 	tc_cfg.sync_threshold_start = DEFAULT_TEARCHECK_SYNC_THRESH_START;
@@ -486,6 +516,13 @@ static void dpu_encoder_phys_cmd_enable(struct dpu_encoder_phys *phys_enc)
 
 	dpu_encoder_phys_cmd_enable_helper(phys_enc);
 	phys_enc->enable_state = DPU_ENC_ENABLED;
+
+	/*
+	 * The tear check was just armed from vsync_init_val, and it can only
+	 * lock onto the panel once it has seen a real TE edge. Make the first
+	 * kickoff wait for one, see dpu_encoder_phys_cmd_wait_for_te().
+	 */
+	cmd_enc->needs_te_sync = true;
 }
 
 static void _dpu_encoder_phys_cmd_connect_te(
@@ -578,6 +615,54 @@ static void dpu_encoder_phys_cmd_disable(struct dpu_encoder_phys *phys_enc)
 	phys_enc->enable_state = DPU_ENC_DISABLED;
 }
 
+/*
+ * The tear check is programmed from vsync_init_val when the encoder is enabled
+ * and can only synchronise to the panel once a TE edge has been seen. A frame
+ * kicked off before that is written at whatever line the panel happens to be
+ * scanning at that moment, and since a command mode panel keeps displaying the
+ * frame it was given, the resulting tear line stays visible. This matters most
+ * when the encoder is re-enabled while the panel kept running (leaving self
+ * refresh): the panel's scan position is then completely arbitrary.
+ */
+static int dpu_encoder_phys_cmd_wait_for_te(struct dpu_encoder_phys *phys_enc)
+{
+	struct dpu_encoder_phys_cmd *cmd_enc =
+			to_dpu_encoder_phys_cmd(phys_enc);
+	struct dpu_encoder_wait_info wait_info;
+	int ret;
+
+	if (!dpu_encoder_phys_cmd_is_master(phys_enc))
+		return 0;
+
+	/* without a TE signal from the panel there is nothing to wait for */
+	if (!dpu_encoder_panel_provides_te(phys_enc->parent))
+		return 0;
+
+	ret = dpu_encoder_phys_cmd_control_vblank_irq(phys_enc, true);
+	if (ret) {
+		DPU_ERROR_CMDENC(cmd_enc, "failed to enable TE irq: %d\n", ret);
+		return ret;
+	}
+
+	wait_info.wq = &cmd_enc->pending_vblank_wq;
+	wait_info.atomic_cnt = &cmd_enc->pending_vblank_cnt;
+	wait_info.timeout_ms = KICKOFF_TIMEOUT_MS;
+
+	/* wait for a single TE edge */
+	atomic_set(&cmd_enc->pending_vblank_cnt, 1);
+
+	ret = dpu_encoder_helper_wait_for_irq(phys_enc,
+			phys_enc->irq[INTR_IDX_RDPTR],
+			dpu_encoder_phys_cmd_te_rd_ptr_irq,
+			&wait_info);
+	if (ret)
+		DPU_ERROR_CMDENC(cmd_enc, "TE sync failed: %d\n", ret);
+
+	dpu_encoder_phys_cmd_control_vblank_irq(phys_enc, false);
+
+	return ret;
+}
+
 static void dpu_encoder_phys_cmd_prepare_for_kickoff(
 		struct dpu_encoder_phys *phys_enc)
 {
@@ -604,6 +689,17 @@ static void dpu_encoder_phys_cmd_prepare_for_kickoff(
 		DRM_ERROR("failed wait_for_idle: id:%u ret:%d pp:%d\n",
 			  DRMID(phys_enc->parent), ret,
 			  phys_enc->hw_pp->idx - PINGPONG_0);
+	}
+
+	/*
+	 * The very first frame after the encoder was enabled has to be
+	 * synchronised to the panel's scan position, otherwise the tear check
+	 * is not locked yet and the frame is written wherever the panel
+	 * happens to be scanning.
+	 */
+	if (cmd_enc->needs_te_sync) {
+		cmd_enc->needs_te_sync = false;
+		dpu_encoder_phys_cmd_wait_for_te(phys_enc);
 	}
 
 	dpu_encoder_phys_cmd_enable_te(phys_enc);

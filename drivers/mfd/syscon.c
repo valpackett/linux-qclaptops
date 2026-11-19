@@ -123,7 +123,11 @@ static struct syscon *of_syscon_register(struct device_node *np, bool check_res)
 	}
 
 	if (check_res) {
-		clk = of_clk_get(np, 0);
+		if (of_property_present(np, "#clock-cells")) {
+			pr_warn("syscon %s: skip clk get\n", syscon_config.name);
+			clk = ERR_PTR(-ENOENT);
+		} else
+			clk = of_clk_get(np, 0);
 		if (IS_ERR(clk)) {
 			ret = PTR_ERR(clk);
 			/* clock is optional */

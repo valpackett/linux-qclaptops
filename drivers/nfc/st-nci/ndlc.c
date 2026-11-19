@@ -45,6 +45,12 @@ do {                                                             \
 
 int ndlc_open(struct llt_ndlc *ndlc)
 {
+	/*
+	 * Drop any error latched by a previous session, otherwise the transport
+	 * stays dead forever: ->write() and the IRQ handler both bail out on
+	 * hard_fault, so a single transient I2C failure (or a T2 timeout) would
+	 * make the chip unusable until the driver is reloaded.
+	 */
 	ndlc->hard_fault = 0;
 	ndlc->t1_active = false;
 	ndlc->t2_active = false;
@@ -109,6 +115,7 @@ static void llt_ndlc_send_queue(struct llt_ndlc *ndlc)
 		NDLC_DUMP_SKB("ndlc frame written", skb);
 		r = ndlc->ops->write(ndlc->phy_id, skb);
 		if (r < 0) {
+			pr_err("frame write failed: %d\n", r);
 			ndlc->hard_fault = r;
 			break;
 		}

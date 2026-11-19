@@ -1058,6 +1058,11 @@ static int a6xx_gmu_fw_start(struct a6xx_gmu *gmu, unsigned int state)
 		gpu_rmw(gpu, REG_A6XX_GBIF_CX_CONFIG, GENMASK(31, 29),
 			FIELD_PREP(GENMASK(31, 29), 2));
 
+	if (adreno_is_a680(adreno_gpu)) {
+		gmu_write(gmu, REG_A6XX_GMU_GX_GMU_SP_RF_CONTROL_0, 0x1);
+		gmu_write(gmu, REG_A6XX_GMU_GX_GMU_SP_RF_CONTROL_1, 0x1);
+	}
+
 	/* Set up the lowest idle level on the GMU */
 	a6xx_gmu_power_config(gmu);
 

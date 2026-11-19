@@ -59,6 +59,15 @@
 #define UC_REGION_ADDR				0x64
 #define UC_REGION_SIZE				0x68
 
+/* IRIS1 firmware expects a DSP queue map even without a CVP session. */
+#define CPU_CS_DSP_QTBL_ADDR			0x34
+#define CPU_CS_DSP_UC_REGION_ADDR		0x38
+#define CPU_CS_DSP_UC_REGION_SIZE		0x3c
+
+#define CPU_CS_AHB_BRIDGE_SYNC_RESET		0x160
+#define CORE_BRIDGE_SW_RESET			BIT(0)
+#define CORE_BRIDGE_HW_RESET_DISABLE		BIT(1)
+
 #define CPU_CS_H2XSOFTINTEN_V6			0x148
 
 #define CPU_CS_X2RPMH_V6			0x168

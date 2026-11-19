@@ -2,6 +2,7 @@
 /*
  * Copyright (c) 2019, Linaro Ltd
  */
+#include <linux/bitfield.h>
 #include <linux/clk-provider.h>
 #include <linux/debugfs.h>
 #include <linux/interrupt.h>
@@ -12,6 +13,8 @@
 #include <linux/platform_device.h>
 #include <linux/thermal.h>
 #include <linux/slab.h>
+#include <linux/seq_file.h>
+#include <linux/uaccess.h>
 #include <linux/string_choices.h>
 #include <linux/soc/qcom/qcom_aoss.h>
 
@@ -63,6 +66,8 @@ struct qmp_cooling_device {
 /**
  * struct qmp - driver state for QMP implementation
  * @msgram: iomem referencing the message RAM used for communication
+ * @msgram_size: size of the mapped message RAM resource
+ * @dbg: SoC-specific LPM diagnostic layout, NULL when unsupported
  * @dev: reference to QMP device
  * @mbox_client: mailbox client used to ring the doorbell on transmit
  * @mbox_chan: mailbox channel used to ring the doorbell on transmit
@@ -77,6 +82,8 @@ struct qmp_cooling_device {
  */
 struct qmp {
 	void __iomem *msgram;
+	resource_size_t msgram_size;
+	const struct qmp_dbg_soc *dbg;
 	struct device *dev;
 
 	struct mbox_client mbox_client;
@@ -555,9 +562,292 @@ static const struct file_operations qmp_debugfs_fops = {
 	.write = qmp_debugfs_write,
 };
 
+#define QMP_LPM_MON_MAX_MS	60000
+#define QMP_VX_PAYLOAD_BYTES	22
+#define QMP_VX_RAW_DUMP		0x400
+
+#define QMP_VX_TYPE		GENMASK(7, 0)
+#define QMP_VX_LOGSIZE		GENMASK(15, 8)
+#define QMP_VX_DUR		GENMASK(15, 0)
+#define QMP_VX_TS_SHIFT		GENMASK(23, 16)
+#define QMP_VX_FLUSH		GENMASK(31, 24)
+
+/* From downstream sys_pm_vx.c */
+#define QMP_VX_MODE_AOSS	0xaa
+#define QMP_VX_MODE_CXPC	0xcc
+#define QMP_VX_MODE_DDR		0xdd
+
+struct qmp_dbg_soc {
+	u32 vx_offset;
+	u32 vx_size;
+	u32 ndrvs;
+	const char *const *drvs;
+};
+
+static const char * const sm8250_drvs[] = {
+	"TZ", "HYP", "HLOS", "L3", "SECPROC", "AUDIO", "SENSOR", "AOP",
+	"DEBUG", "GPU", "DISPLAY", "COMPUTE", "MDM SW", "MDM HW", "WLAN RF",
+	"WLAN BB", "DDR AUX", "ARC CPRF",
+};
+
+static const struct qmp_dbg_soc sm8250_dbg = {
+	.vx_offset = 0x20000,
+	.vx_size = 0x400,
+	.ndrvs = ARRAY_SIZE(sm8250_drvs),
+	.drvs = sm8250_drvs,
+};
+
+static const char * const sm8550_drvs[] = {
+	"TZ", "HYP", "HLOS", "L3", "SECPROC", "AUDIO", "AOP", "DEBUG",
+	"GPU", "DISPLAY", "COMPUTE_DSP", "TME_SW", "TME_HW", "MDM_SW",
+	"MDM_HW", "WLAN_RF", "WLAN_BB", "CAM_IFE0", "CAM_IFE1", "CAM_IFE2",
+	"DDR_AUX", "ARC_CPRF",
+};
+
+static const struct qmp_dbg_soc sm8550_dbg = {
+	.vx_offset = 0x20000,
+	.vx_size = 0x1000,
+	.ndrvs = ARRAY_SIZE(sm8550_drvs),
+	.drvs = sm8550_drvs,
+};
+
+static const struct of_device_id qmp_dbg_soc_match[] = {
+	{ .compatible = "qcom,qcs6490", .data = &sm8250_dbg },
+	{ .compatible = "qcom,sc7280", .data = &sm8250_dbg },
+	{ .compatible = "qcom,sm7325", .data = &sm8250_dbg },
+	{ .compatible = "qcom,sm8250", .data = &sm8250_dbg },
+	{ .compatible = "qcom,sm8550", .data = &sm8550_dbg },
+	{}
+};
+
+static const struct qmp_dbg_soc *qmp_dbg_soc_get(void)
+{
+	const struct of_device_id *id;
+	int i;
+
+	for (i = 0; i < ARRAY_SIZE(qmp_dbg_soc_match); i++) {
+		id = &qmp_dbg_soc_match[i];
+
+		if (!id->compatible[0])
+			break;
+
+		if (!id->data)
+			continue;
+
+		if (of_machine_is_compatible(id->compatible))
+			return id->data;
+	}
+
+	return NULL;
+}
+
+static const char *qmp_vx_mode_str(u32 mode)
+{
+	switch (mode) {
+	case QMP_VX_MODE_CXPC:
+		return "CXPC";
+	case QMP_VX_MODE_AOSS:
+		return "AOSS";
+	case QMP_VX_MODE_DDR:
+		return "DDR";
+	default:
+		return "";
+	}
+}
+
+static ssize_t qmp_lpm_mon_write(struct qmp *qmp, const char *type,
+				 const char __user *user_buf, size_t count)
+{
+	unsigned int duration;
+	int ret;
+
+	ret = kstrtou32_from_user(user_buf, count, 0, &duration);
+	if (ret)
+		return ret;
+	if (!duration || duration > QMP_LPM_MON_MAX_MS)
+		return -ERANGE;
+
+	ret = qmp_send(qmp, "{class:lpm_mon,type:%s,dur:%u,flush:1,log_once:1}",
+		       type, duration);
+	if (ret < 0)
+		return ret;
+
+	return count;
+}
+
+static ssize_t qmp_lpm_mon_cxpc_write(struct file *file,
+				      const char __user *user_buf,
+				      size_t count, loff_t *pos)
+{
+	return qmp_lpm_mon_write(file->private_data, "cxpc", user_buf, count);
+}
+
+static const struct file_operations qmp_lpm_mon_cxpc_fops = {
+	.open = simple_open,
+	.write = qmp_lpm_mon_cxpc_write,
+};
+
+static ssize_t qmp_lpm_mon_rbsc_write(struct file *file,
+				      const char __user *user_buf,
+				      size_t count, loff_t *pos)
+{
+	return qmp_lpm_mon_write(file->private_data, "rbsc", user_buf, count);
+}
+
+static const struct file_operations qmp_lpm_mon_rbsc_fops = {
+	.open = simple_open,
+	.write = qmp_lpm_mon_rbsc_write,
+};
+
+static int qmp_lpm_mon_dump_show(struct seq_file *sf, void *unused)
+{
+	struct qmp *qmp = sf->private;
+	const struct qmp_dbg_soc *soc = qmp->dbg;
+	unsigned int ndrv = soc->ndrvs ?: QMP_VX_PAYLOAD_BYTES;
+	void __iomem *base = qmp->msgram + soc->vx_offset;
+	u32 mode, flags, logsize, ts_shift, itr = 8;
+	bool from_exit = false;
+	int i, j, k;
+
+	mode = le32_to_cpu(readl_relaxed(base));
+	flags = le32_to_cpu(readl_relaxed(base + 4));
+	logsize = FIELD_GET(QMP_VX_LOGSIZE, mode);
+	ts_shift = FIELD_GET(QMP_VX_TS_SHIFT, flags);
+
+	seq_printf(sf, "msgram_offset=%#x size=%#x\n", soc->vx_offset,
+		   soc->vx_size);
+	seq_printf(sf, "mode=%s logsize=%u dur_ms=%lu ts_shift=%u flush=%lu\n",
+		   qmp_vx_mode_str(FIELD_GET(QMP_VX_TYPE, mode)), logsize,
+		   FIELD_GET(QMP_VX_DUR, flags), ts_shift,
+		   FIELD_GET(QMP_VX_FLUSH, flags));
+	if (!mode || !flags) {
+		seq_puts(sf, "no log - write to lpm_mon_cxpc/rbsc\n");
+		return 0;
+	}
+
+	seq_puts(sf, "timestamp");
+	if (soc->ndrvs) {
+		for (i = 0; i < ndrv; i++)
+			seq_printf(sf, "|%*s", 8, soc->drvs[i]);
+	} else {
+		seq_printf(sf, "|payload(%u)", ndrv);
+	}
+	seq_puts(sf, "\n");
+
+	for (i = 0; i < logsize; i++) {
+		u8 vx[QMP_VX_PAYLOAD_BYTES] = {};
+		u32 ts, acc = 0;
+
+		if (itr + 4 > soc->vx_size) {
+			seq_puts(sf, "(truncated before timestamp)\n");
+			break;
+		}
+
+		ts = le32_to_cpu(readl_relaxed(base + itr));
+		itr += 4;
+		if (!ts)
+			break;
+
+		for (j = 0; j < ndrv;) {
+			u32 v;
+
+			if (itr + 4 > soc->vx_size) {
+				seq_puts(sf, "(truncated in payload)\n");
+				return 0;
+			}
+
+			v = le32_to_cpu(readl_relaxed(base + itr));
+			itr += 4;
+			for (k = 0; k < 4 && j < ndrv; k++)
+				vx[j++] = (v >> (8 * k)) & 0xff;
+		}
+
+		for (j = 0; j < ndrv; j++)
+			acc |= vx[j];
+
+		seq_printf(sf, "%*x|", 9, ts << ts_shift);
+		if (!acc) {
+			/* All-zero line: alternates LPM enter/exit */
+			seq_printf(sf, "%s %s\n", qmp_vx_mode_str(mode),
+				   from_exit ? "Exit" : "Enter");
+			from_exit = !from_exit;
+			continue;
+		}
+		if (soc->ndrvs) {
+			for (j = 0; j < ndrv; j++)
+				seq_printf(sf, "|%*u", 8, vx[j]);
+		} else {
+			seq_printf(sf, "|%*phN", ndrv, vx);
+		}
+		seq_puts(sf, "\n");
+	}
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(qmp_lpm_mon_dump);
+
+static int qmp_lpm_mon_raw_show(struct seq_file *sf, void *unused)
+{
+	struct qmp *qmp = sf->private;
+	const struct qmp_dbg_soc *soc = qmp->dbg;
+	void __iomem *base = qmp->msgram + soc->vx_offset;
+	int i;
+
+	for (i = 0; i < QMP_VX_RAW_DUMP; i += 16)
+		seq_printf(sf, "+%08x: %08x %08x %08x %08x\n",
+			   soc->vx_offset + i,
+			   readl_relaxed(base + i),
+			   readl_relaxed(base + i + 4),
+			   readl_relaxed(base + i + 8),
+			   readl_relaxed(base + i + 12));
+
+	return 0;
+}
+DEFINE_SHOW_ATTRIBUTE(qmp_lpm_mon_raw);
+
+static ssize_t qmp_send_write(struct file *file, const char __user *ubuf,
+			      size_t count, loff_t *pos)
+{
+	struct qmp *qmp = file->private_data;
+	char inbuf[QMP_MSG_LEN + 2];
+	char msg[QMP_MSG_LEN];
+	size_t len;
+	int ret;
+
+	if (!count)
+		return 0;
+	if (count >= sizeof(inbuf))
+		return -EINVAL;
+	if (copy_from_user(inbuf, ubuf, count))
+		return -EFAULT;
+
+	inbuf[count] = '\0';
+	len = count;
+	while (len && (inbuf[len - 1] == '\n' || inbuf[len - 1] == '\r' ||
+		       inbuf[len - 1] == '\t' || inbuf[len - 1] == ' '))
+		len--;
+	if (!len || len > QMP_MSG_LEN - 1)
+		return -EINVAL;
+
+	memcpy(msg, inbuf, len);
+	msg[len] = '\0';
+
+	ret = qmp_send(qmp, "%s", msg);
+	if (ret < 0)
+		return ret;
+
+	return count;
+}
+
+static const struct file_operations qmp_send_fops = {
+	.open = simple_open,
+	.write = qmp_send_write,
+};
+
 static void qmp_debugfs_create(struct qmp *qmp)
 {
 	const struct qmp_debugfs_entry *entry;
+	const struct qmp_dbg_soc *soc;
 	int i;
 
 	qmp->debugfs_root = debugfs_create_dir("qcom_aoss", NULL);
@@ -570,10 +860,37 @@ static void qmp_debugfs_create(struct qmp *qmp)
 							    qmp,
 							    &qmp_debugfs_fops);
 	}
+
+	/*
+	 * The LPM monitor lives in a separate SRAM block which is only mapped
+	 * when the MSGRAM resource is large enough to cover it.
+	 */
+	qmp->dbg = qmp_dbg_soc_get();
+	if (!qmp->dbg)
+		return;
+	soc = qmp->dbg;
+
+	if (qmp->msgram_size < soc->vx_offset + soc->vx_size) {
+		dev_warn(qmp->dev, "AOSS MSGRAM too small for LPM diagnostics\n");
+		qmp->dbg = NULL;
+		return;
+	}
+
+	debugfs_create_file("lpm_mon_cxpc", 0200, qmp->debugfs_root, qmp,
+			    &qmp_lpm_mon_cxpc_fops);
+	debugfs_create_file("lpm_mon_rbsc", 0200, qmp->debugfs_root, qmp,
+			    &qmp_lpm_mon_rbsc_fops);
+	debugfs_create_file("lpm_mon_dump", 0400, qmp->debugfs_root, qmp,
+			    &qmp_lpm_mon_dump_fops);
+	debugfs_create_file("lpm_mon_raw", 0400, qmp->debugfs_root, qmp,
+			    &qmp_lpm_mon_raw_fops);
+	debugfs_create_file("qmp_send", 0200, qmp->debugfs_root, qmp,
+			    &qmp_send_fops);
 }
 
 static int qmp_probe(struct platform_device *pdev)
 {
+	struct resource *res;
 	struct qmp *qmp;
 	int irq;
 	int ret;
@@ -586,9 +903,11 @@ static int qmp_probe(struct platform_device *pdev)
 	init_waitqueue_head(&qmp->event);
 	mutex_init(&qmp->tx_lock);
 
-	qmp->msgram = devm_platform_ioremap_resource(pdev, 0);
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 0);
+	qmp->msgram = devm_ioremap_resource(&pdev->dev, res);
 	if (IS_ERR(qmp->msgram))
 		return PTR_ERR(qmp->msgram);
+	qmp->msgram_size = resource_size(res);
 
 	qmp->mbox_client.dev = &pdev->dev;
 	qmp->mbox_client.knows_txdone = true;

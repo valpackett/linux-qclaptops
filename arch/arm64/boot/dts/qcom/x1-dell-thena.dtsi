@@ -1514,7 +1514,7 @@
 };
 
 &tlmm {
-	gpio-reserved-ranges = <44 4>,  /* SPI11 (TPM) */
+	gpio-reserved-ranges = <34 2>, <44 4>, <84 1>, /* SPI11 (TPM) */
 			       <65 1>,  /* EC reset */
 			       <76 4>,  /* SPI19 (TZ Protected) */
 			       <80 2>,  /* I2C20 (Battery SMBus) */
@@ -1755,6 +1755,8 @@
 
 &uart14 {
 	status = "okay";
+
+	/delete-node/ port;
 
 	bluetooth {
 		compatible = "qcom,wcn7850-bt";

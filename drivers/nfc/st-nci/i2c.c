@@ -381,6 +381,7 @@ static int st_nci_i2c_probe(struct i2c_client *client)
 			ST_NCI_I2C_PROTO_RAW_NCI;
 
 	i2c_set_clientdata(client, phy);
+	client->adapter->retries = 0;
 
 	r = devm_acpi_dev_add_driver_gpios(dev, acpi_st_nci_gpios);
 	if (r)

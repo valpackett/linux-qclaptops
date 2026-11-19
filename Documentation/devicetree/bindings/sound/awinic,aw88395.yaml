@@ -20,6 +20,7 @@ properties:
       - awinic,aw88081
       - awinic,aw88083
       - awinic,aw88166
+      - awinic,aw88258
       - awinic,aw88261
       - awinic,aw88395
       - awinic,aw88399

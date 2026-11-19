@@ -1260,9 +1260,16 @@ static void dpu_crtc_disable(struct drm_crtc *crtc,
 					old_crtc_state->encoder_mask) {
 			dpu_encoder_assign_crtc(encoder, NULL);
 		}
+		/* vblank was already turned off when self refresh was entered */
 		return;
 	}
 
+	/*
+	 * Note that entering self refresh is treated as a full disable here:
+	 * vblank has to be turned off because the DPU stops generating vblank
+	 * interrupts as soon as the encoder is disabled, and clients (e.g. the
+	 * fbdev damage worker) waiting for them would otherwise time out.
+	 */
 	/* Disable/save vblank irq handling */
 	msm_crtc_vblank_off(crtc);
 
@@ -1660,7 +1667,7 @@ static int dpu_crtc_atomic_check(struct drm_crtc *crtc,
 			return rc;
 	}
 
-	if (!crtc_state->enable || !drm_atomic_crtc_effectively_active(crtc_state)) {
+	if (!crtc_state->enable || !crtc_state->active) {
 		DRM_DEBUG_ATOMIC("crtc%d -> enable %d, active %d, skip atomic_check\n",
 				crtc->base.id, crtc_state->enable,
 				crtc_state->active);
@@ -1915,6 +1922,9 @@ static int dpu_crtc_debugfs_state_show(struct seq_file *s, void *v)
 	struct drm_crtc *crtc = s->private;
 	struct dpu_crtc *dpu_crtc = to_dpu_crtc(crtc);
 
+	/* dpu_crtc_get_intf_mode() requires the CRTC lock to read crtc->state */
+	drm_modeset_lock_all(crtc->dev);
+
 	seq_printf(s, "client type: %d\n", dpu_crtc_get_client_type(crtc));
 	seq_printf(s, "intf_mode: %d\n", dpu_crtc_get_intf_mode(crtc));
 	seq_printf(s, "core_clk_rate: %llu\n",
@@ -1923,6 +1933,8 @@ static int dpu_crtc_debugfs_state_show(struct seq_file *s, void *v)
 		   (u32)DIV_ROUND_UP_ULL(dpu_crtc->cur_perf.bw_ctl, 1000));
 	seq_printf(s, "max_per_pipe_ib: %u\n",
 				dpu_crtc->cur_perf.max_per_pipe_ib);
+
+	drm_modeset_unlock_all(crtc->dev);
 
 	return 0;
 }

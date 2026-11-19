@@ -1060,6 +1060,19 @@ config VIDEO_DW9807_VCM
 	  capability. This is designed for linear control of
 	  voice coil motors, controlled via I2C serial interface.
 
+config VIDEO_DUMMY_SENSOR
+	tristate "Dummy camera sensor power sequencing"
+	depends on OF && I2C && GPIOLIB
+	help
+	  This driver binds to a dummy camera sensor node under a CCI I2C
+	  bus and only brings up its power resources (regulators, clocks,
+	  pinctrl states and the reset GPIO) without performing any I2C
+	  transfer.  A sysfs attribute allows changing the held reset
+	  polarity at runtime.
+
+	  To compile this driver as a module, choose M here: the module
+	  will be called dummy-sensor.
+
 endif
 
 menu "Flash devices"

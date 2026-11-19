@@ -333,6 +333,34 @@ static void drm_panel_atomic_disable(struct drm_panel *panel,
 	panel->enabled = false;
 }
 
+static void drm_panel_enter_self_refresh(struct drm_panel *panel)
+{
+	const struct drm_panel_funcs *funcs = panel->funcs;
+	int ret;
+
+	if (!funcs->enter_self_refresh)
+		return;
+
+	ret = funcs->enter_self_refresh(panel);
+	if (ret < 0)
+		DRM_DEV_ERROR(panel->dev,
+			      "failed to enter self refresh mode: %d\n", ret);
+}
+
+static void drm_panel_exit_self_refresh(struct drm_panel *panel)
+{
+	const struct drm_panel_funcs *funcs = panel->funcs;
+	int ret;
+
+	if (!funcs->exit_self_refresh)
+		return;
+
+	ret = funcs->exit_self_refresh(panel);
+	if (ret < 0)
+		DRM_DEV_ERROR(panel->dev,
+			      "failed to exit self refresh mode: %d\n", ret);
+}
+
 static void panel_bridge_atomic_pre_enable(struct drm_bridge *bridge,
 					   struct drm_atomic_commit *atomic_state)
 {
@@ -346,8 +374,14 @@ static void panel_bridge_atomic_pre_enable(struct drm_bridge *bridge,
 		return;
 
 	old_crtc_state = drm_atomic_get_old_crtc_state(atomic_state, crtc);
-	if (old_crtc_state && old_crtc_state->self_refresh_active)
+	if (old_crtc_state && old_crtc_state->self_refresh_active) {
+		/*
+		 * The panel was kept enabled across self refresh, let it leave
+		 * its own self refresh state before frames are sent again.
+		 */
+		drm_panel_exit_self_refresh(panel);
 		return;
+	}
 
 	drm_panel_atomic_prepare(panel, atomic_state);
 }
@@ -403,8 +437,15 @@ static void panel_bridge_atomic_post_disable(struct drm_bridge *bridge,
 		return;
 
 	new_crtc_state = drm_atomic_get_new_crtc_state(atomic_state, crtc);
-	if (new_crtc_state && new_crtc_state->self_refresh_active)
+	if (new_crtc_state && new_crtc_state->self_refresh_active) {
+		/*
+		 * The last frame has been sent and the panel stays enabled, it
+		 * just stops receiving new ones. Let the panel switch to its own
+		 * self refresh mode.
+		 */
+		drm_panel_enter_self_refresh(panel);
 		return;
+	}
 
 	drm_panel_atomic_unprepare(panel, atomic_state);
 }
@@ -433,6 +474,14 @@ static int panel_bridge_atomic_check(struct drm_bridge *bridge,
 				     struct drm_connector_state *conn_state)
 {
 	struct drm_panel *panel = drm_bridge_to_panel(bridge);
+
+	/*
+	 * Advertise the panel's ability to keep the last frame on its own, so
+	 * that the self refresh helpers may stop the pipeline when there is
+	 * nothing to update.
+	 */
+	if (conn_state)
+		conn_state->self_refresh_aware = panel->self_refresh;
 
 	if (!panel->funcs->atomic_check)
 		return 0;

@@ -460,11 +460,12 @@ static int smp2p_irq_get_irqchip_state(struct irq_data *irqd, enum irqchip_irq_s
 	if (which != IRQCHIP_STATE_LINE_LEVEL)
 		return -EINVAL;
 
-	if (!entry->value)
-		return -ENODEV;
-
-	val = readl(entry->value);
-	*state = !!(val & BIT(irqd_to_hwirq(irqd)));
+	if (entry->value) {
+		val = readl(entry->value);
+		*state = !!(val & BIT(irqd_to_hwirq(irqd)));
+	} else {
+		*state = 0;
+	}
 
 	return 0;
 }

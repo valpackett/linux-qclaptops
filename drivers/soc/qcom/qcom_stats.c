@@ -26,6 +26,14 @@
 #define DDR_STATS_NUM_MODES_ADDR	0x4
 #define DDR_STATS_ENTRY_START_ADDR	0x8
 
+#define DDR_VOTES_OFFSET	0x1f0
+#define DDR_VOTES_MAX_NUM	20
+
+#define DDR_VOTES_AB		GENMASK(27, 14)
+#define DDR_VOTES_IB		GENMASK(13, 0)
+#define DDR_VOTES_ABSENT	0xDEADDEAD
+#define DDR_VOTES_INVALID	0xFFFFDEAD
+
 #define DDR_STATS_CP_IDX(data)		FIELD_GET(GENMASK(4, 0), data)
 #define DDR_STATS_LPM_NAME(data)	FIELD_GET(GENMASK(7, 0), data)
 #define DDR_STATS_TYPE(data)		FIELD_GET(GENMASK(15, 8), data)
@@ -60,6 +68,7 @@ static const struct subsystem_data subsystems[] = {
 struct stats_config {
 	size_t stats_offset;
 	size_t ddr_stats_offset;
+	size_t ddr_votes_offset;
 	size_t num_records;
 	bool appended_stats_avail;
 	bool dynamic_offset;
@@ -217,9 +226,50 @@ static int qcom_ddr_stats_show(struct seq_file *s, void *d)
 	return 0;
 }
 
+static int qcom_ddr_votes_show(struct seq_file *s, void *unused)
+{
+	void __iomem *reg = (void __iomem *)s->private;
+	int i, ret;
+
+	if (qcom_stats_qmp) {
+		/*
+		 * Ask AOSS to populate the DDR driver votes in the shared
+		 * MSGRAM before reading them back.
+		 */
+		ret = qmp_send(qcom_stats_qmp, "{class: ddr, res: drvs_ddr_votes}");
+		if (ret)
+			return ret;
+	}
+
+	seq_printf(s, "offset=%#x count=%u\n", DDR_VOTES_OFFSET,
+		   DDR_VOTES_MAX_NUM);
+	seq_puts(s, "idx raw AB IB note\n");
+
+	for (i = 0; i < DDR_VOTES_MAX_NUM; i++) {
+		u32 raw = readl_relaxed(reg + i * sizeof(u32));
+
+		switch (raw) {
+		case DDR_VOTES_ABSENT:
+			seq_printf(s, "%02d %#010x - - absent\n", i, raw);
+			break;
+		case DDR_VOTES_INVALID:
+			seq_printf(s, "%02d %#010x - - invalid\n", i, raw);
+			break;
+		default:
+			seq_printf(s, "%02d %#010x %lu %lu live\n", i, raw,
+				   FIELD_GET(DDR_VOTES_AB, raw),
+				   FIELD_GET(DDR_VOTES_IB, raw));
+			break;
+		}
+	}
+
+	return 0;
+}
+
 DEFINE_SHOW_ATTRIBUTE(qcom_soc_sleep_stats);
 DEFINE_SHOW_ATTRIBUTE(qcom_subsystem_sleep_stats);
 DEFINE_SHOW_ATTRIBUTE(qcom_ddr_stats);
+DEFINE_SHOW_ATTRIBUTE(qcom_ddr_votes);
 
 static void qcom_create_ddr_stat_files(struct dentry *root, void __iomem *reg,
 				       const struct stats_config *config)
@@ -234,6 +284,17 @@ static void qcom_create_ddr_stat_files(struct dentry *root, void __iomem *reg,
 		debugfs_create_file("ddr_stats", 0400, root,
 				    (__force void *)reg + config->ddr_stats_offset,
 				    &qcom_ddr_stats_fops);
+}
+
+static void qcom_create_ddr_vote_files(struct dentry *root, void __iomem *reg,
+				       const struct stats_config *config)
+{
+	if (!config->ddr_votes_offset)
+		return;
+
+	debugfs_create_file("ddr_votes", 0400, root,
+			    (__force void *)reg + config->ddr_votes_offset,
+			    &qcom_ddr_votes_fops);
 }
 
 static void qcom_create_soc_sleep_stat_files(struct dentry *root, void __iomem *reg,
@@ -338,6 +399,7 @@ static int qcom_stats_probe(struct platform_device *pdev)
 	qcom_create_subsystem_stat_files(root, config);
 	qcom_create_soc_sleep_stat_files(root, reg, d, config);
 	qcom_create_ddr_stat_files(root, reg, config);
+	qcom_create_ddr_vote_files(root, reg, config);
 
 	platform_set_drvdata(pdev, root);
 
@@ -389,6 +451,7 @@ static const struct stats_config rpmh_data_sdm845 = {
 static const struct stats_config rpmh_data = {
 	.stats_offset = 0x48,
 	.ddr_stats_offset = 0xb8,
+	.ddr_votes_offset = DDR_VOTES_OFFSET,
 	.num_records = 3,
 	.appended_stats_avail = false,
 	.dynamic_offset = false,

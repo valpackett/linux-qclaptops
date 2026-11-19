@@ -54,6 +54,8 @@ int dpu_encoder_vsync_time(struct drm_encoder *drm_enc, ktime_t *wakeup_time);
 
 int dpu_encoder_wait_for_commit_done(struct drm_encoder *drm_encoder);
 
+bool dpu_encoder_panel_provides_te(struct drm_encoder *drm_enc);
+
 int dpu_encoder_wait_for_tx_complete(struct drm_encoder *drm_encoder);
 
 enum dpu_intf_mode dpu_encoder_get_intf_mode(struct drm_encoder *encoder);

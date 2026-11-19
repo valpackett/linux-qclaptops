@@ -112,6 +112,7 @@ struct s5kjn1 {
 	struct v4l2_ctrl *hflip;
 
 	const struct s5kjn1_mode *mode;
+	bool needs_init;
 };
 
 static const struct cci_reg_sequence init_array_setting[] = {
@@ -903,33 +904,37 @@ static int s5kjn1_enable_streams(struct v4l2_subdev *sd,
 	if (ret)
 		return ret;
 
-	/* Page pointer */
-	cci_write(s5kjn1->regmap, CCI_REG16(0x6028), 0x4000, &ret);
+	if (s5kjn1->needs_init) {
+		/* Page pointer */
+		cci_write(s5kjn1->regmap, CCI_REG16(0x6028), 0x4000, &ret);
 
-	/* Set version */
-	cci_write(s5kjn1->regmap, CCI_REG16(0x0000), 0x0003, &ret);
-	cci_write(s5kjn1->regmap, CCI_REG16(0x0000), S5KJN1_CHIP_ID, &ret);
-	cci_write(s5kjn1->regmap, CCI_REG16(0x001e), 0x0007, &ret);
-	cci_write(s5kjn1->regmap, CCI_REG16(0x6028), 0x4000, &ret);
-	cci_write(s5kjn1->regmap, CCI_REG16(0x6010), 0x0001, &ret);
-	if (ret)
-		goto error;
+		/* Set version */
+		cci_write(s5kjn1->regmap, CCI_REG16(0x0000), 0x0003, &ret);
+		cci_write(s5kjn1->regmap, CCI_REG16(0x0000), S5KJN1_CHIP_ID, &ret);
+		cci_write(s5kjn1->regmap, CCI_REG16(0x001e), 0x0007, &ret);
+		cci_write(s5kjn1->regmap, CCI_REG16(0x6028), 0x4000, &ret);
+		cci_write(s5kjn1->regmap, CCI_REG16(0x6010), 0x0001, &ret);
+		if (ret)
+			goto error;
 
-	usleep_range(5 * USEC_PER_MSEC, 6 * USEC_PER_MSEC);
+		usleep_range(5 * USEC_PER_MSEC, 6 * USEC_PER_MSEC);
 
-	cci_write(s5kjn1->regmap, CCI_REG16(0x6226), 0x0001, &ret);
-	if (ret)
-		goto error;
+		cci_write(s5kjn1->regmap, CCI_REG16(0x6226), 0x0001, &ret);
+		if (ret)
+			goto error;
 
-	usleep_range(10 * USEC_PER_MSEC, 11 * USEC_PER_MSEC);
+		usleep_range(10 * USEC_PER_MSEC, 11 * USEC_PER_MSEC);
 
-	/* Sensor init settings */
-	cci_multi_reg_write(s5kjn1->regmap, init_array_setting,
-			    ARRAY_SIZE(init_array_setting), &ret);
-	cci_multi_reg_write(s5kjn1->regmap, reg_list->regs,
-			    reg_list->num_regs, &ret);
-	if (ret)
-		goto error;
+		/* Sensor init settings */
+		cci_multi_reg_write(s5kjn1->regmap, init_array_setting,
+				    ARRAY_SIZE(init_array_setting), &ret);
+		cci_multi_reg_write(s5kjn1->regmap, reg_list->regs,
+				    reg_list->num_regs, &ret);
+		if (ret)
+			goto error;
+
+		s5kjn1->needs_init = false;
+	}
 
 	ret = __v4l2_ctrl_handler_setup(s5kjn1->sd.ctrl_handler);
 
@@ -1241,6 +1246,8 @@ static int s5kjn1_power_on(struct device *dev)
 
 	gpiod_set_value_cansleep(s5kjn1->reset_gpio, 0);
 	usleep_range(10 * USEC_PER_MSEC, 15 * USEC_PER_MSEC);
+
+	s5kjn1->needs_init = true;
 
 	return 0;
 

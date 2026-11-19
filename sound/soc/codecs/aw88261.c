@@ -1283,7 +1283,7 @@ static int aw88261_codec_probe(struct snd_soc_component *component)
 
 	if (ret)
 		return dev_err_probe(aw88261->aw_pa->dev, ret,
-				"aw88261_request_firmware_file failed\n");
+				     "aw88261_request_firmware_file failed\n");
 
 	/* add widgets */
 	ret = snd_soc_dapm_new_controls(dapm, aw88261_dapm_widgets,

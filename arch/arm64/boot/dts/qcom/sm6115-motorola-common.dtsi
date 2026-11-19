@@ -101,6 +101,28 @@
 	status = "okay";
 };
 
+&i2c1 {
+	status = "okay";
+
+	aw88258: audio-codec@34 {
+		compatible = "awinic,aw88258";
+		reg = <0x34>;
+
+		reset-gpios = <&tlmm 97 GPIO_ACTIVE_HIGH>;
+
+		pinctrl-0 = <&aw88258_reset_active>;
+		pinctrl-names = "default";
+
+		dvdd-supply = <&pm6125_l9a>;
+		sound-name-prefix = "Amplifier";
+		firmware-name = "qcom/sm6115/Motorola/cebu/aw882xx_spk_reg.bin"; // XXX
+
+		awinic,audio-channel = <0>;
+
+		#sound-dai-cells = <0>;
+	};
+};
+
 &mdss {
 	status = "okay";
 };
@@ -222,6 +244,19 @@
 &pon_resin {
 	linux,code = <KEY_VOLUMEDOWN>;
 	status = "okay";
+};
+
+&q6afedai {
+	dai@16 {
+		reg = <PRIMARY_MI2S_RX>;
+		qcom,sd-lines = <1>;
+	};
+};
+
+&q6asmdai {
+	dai@0 {
+		reg = <MSM_FRONTEND_DAI_MULTIMEDIA1>;
+	};
 };
 
 &qupv3_id_0 {
@@ -417,8 +452,41 @@
 	status = "okay";
 };
 
+
 &sleep_clk {
 	clock-frequency = <32764>;
+};
+
+&sound {
+	compatible = "motorola,sm6115-sndcard";
+	model = "Motorola-cebu"; // XXX
+
+	pinctrl-0 = <&lpi_i2s1_active>;
+	pinctrl-names = "default";
+
+	mm1-dai-link {
+		link-name = "MultiMedia1";
+
+		cpu {
+			sound-dai = <&q6asmdai MSM_FRONTEND_DAI_MULTIMEDIA1>;
+		};
+	};
+
+	i2s-dai-link {
+		link-name = "Primary MI2S Playback";
+
+		codec {
+			sound-dai = <&aw88258>;
+		};
+
+		cpu {
+			sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+		};
+
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
 };
 
 &tlmm {
@@ -495,6 +563,13 @@
 		function = "gpio";
 		drive-strength = <2>;
 		bias-pull-down;
+	};
+
+	aw88258_reset_active: aw88258-reset-active-state {
+		pins = "gpio97";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
 	};
 };
 

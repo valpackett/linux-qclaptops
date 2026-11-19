@@ -807,6 +807,32 @@ static void _dpu_encoder_update_vsync_source(struct dpu_encoder_virt *dpu_enc,
 	}
 }
 
+/**
+ * dpu_encoder_panel_provides_te() - does the panel drive a TE signal?
+ * @drm_enc:	Pointer to the virtual encoder
+ *
+ * The tear check can only be synchronised to the panel's scan position if the
+ * panel actually supplies a TE signal. Panels that don't are driven by a DPU
+ * watchdog timer instead (qcom,te-source = "timerN" in DT), in which case the
+ * tear check has to free run on the hardware generated vsync - waiting for a
+ * TE that never comes would stall every kickoff.
+ *
+ * Returns: true if the TE signal is provided by the panel.
+ */
+bool dpu_encoder_panel_provides_te(struct drm_encoder *drm_enc)
+{
+	struct dpu_encoder_virt *dpu_enc = to_dpu_encoder_virt(drm_enc);
+
+	switch (dpu_enc->disp_info.vsync_source) {
+	case DPU_VSYNC_SOURCE_GPIO_0:
+	case DPU_VSYNC_SOURCE_GPIO_1:
+	case DPU_VSYNC_SOURCE_GPIO_2:
+		return true;
+	default:
+		return false;
+	}
+}
+
 static void _dpu_encoder_irq_enable(struct drm_encoder *drm_enc)
 {
 	struct dpu_encoder_virt *dpu_enc;
@@ -2826,6 +2852,15 @@ int dpu_encoder_wait_for_commit_done(struct drm_encoder *drm_enc)
 
 	for (i = 0; i < dpu_enc->num_phys_encs; i++) {
 		struct dpu_encoder_phys *phys = dpu_enc->phys_encs[i];
+
+		/*
+		 * Nothing can be pending on a physical encoder which is not
+		 * running. This happens for example when the first commit after
+		 * leaving self refresh waits for the previous commit, while the
+		 * encoders have not been re-enabled yet.
+		 */
+		if (phys->enable_state == DPU_ENC_DISABLED)
+			continue;
 
 		if (phys->ops.wait_for_commit_done) {
 			DPU_ATRACE_BEGIN("wait_for_commit_done");

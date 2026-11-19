@@ -708,8 +708,8 @@ filechk_makefile = { \
 	}
 
 PHONY += $(CURDIR)/Makefile
-$(CURDIR)/Makefile: FORCE
-	$(call filechk,makefile)
+$(CURDIR)/Makefile:
+	true
 
 outputmakefile: $(CURDIR)/Makefile
 ifeq ($(KBUILD_EXTMOD),)

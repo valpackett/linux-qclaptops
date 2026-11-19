@@ -446,11 +446,21 @@ static int venus_probe(struct platform_device *pdev)
 
 	core->video_path = devm_of_icc_get(dev, "video-mem");
 	if (IS_ERR(core->video_path))
-		return PTR_ERR(core->video_path);
+		return dev_err_probe(dev, PTR_ERR(core->video_path),
+				     "failed to get video-mem interconnect\n");
 
 	core->cpucfg_path = devm_of_icc_get(dev, "cpu-cfg");
 	if (IS_ERR(core->cpucfg_path))
-		return PTR_ERR(core->cpucfg_path);
+		return dev_err_probe(dev, PTR_ERR(core->cpucfg_path),
+				     "failed to get cpu-cfg interconnect\n");
+
+	core->arm9_path = devm_of_icc_get(dev, "arm9-mem");
+	if (IS_ERR(core->arm9_path)) {
+		if (PTR_ERR(core->arm9_path) != -ENODEV)
+			return dev_err_probe(dev, PTR_ERR(core->arm9_path),
+					     "failed to get arm9-mem interconnect\n");
+		core->arm9_path = NULL;
+	}
 
 	core->irq = platform_get_irq(pdev, 0);
 	if (core->irq < 0)
@@ -471,11 +481,14 @@ static int venus_probe(struct platform_device *pdev)
 		if (ret)
 			return ret;
 	}
+	dev_info(dev, "core resources acquired\n");
 
+	dev_info(dev, "reserving IOVA region\n");
 	ret = venus_reserve_iova_region(dev, &core->iova_state, VENUS_NP_RESERVE_IOVA_START,
 					VENUS_NP_RESERVE_IOVA_SIZE);
 	if (ret)
 		goto err_core_put;
+	dev_info(dev, "IOVA region reserved\n");
 
 	ret = dma_set_mask_and_coherent(dev, core->res->dma_mask);
 	if (ret)
@@ -508,29 +521,36 @@ static int venus_probe(struct platform_device *pdev)
 
 	pm_runtime_enable(dev);
 
+	dev_info(dev, "runtime resuming\n");
 	ret = pm_runtime_get_sync(dev);
 	if (ret < 0)
 		goto err_runtime_disable;
+	dev_info(dev, "runtime resumed\n");
 
 	ret = venus_firmware_init(core);
 	if (ret)
 		goto err_runtime_disable;
 
+	dev_info(dev, "booting firmware\n");
 	ret = venus_boot(core);
 	if (ret)
 		goto err_firmware_deinit;
+	dev_info(dev, "firmware booted\n");
 
 	ret = venus_firmware_cfg(core);
 	if (ret)
 		goto err_venus_shutdown;
+	dev_info(dev, "firmware configured\n");
 
 	ret = hfi_core_resume(core, true);
 	if (ret)
 		goto err_venus_shutdown;
+	dev_info(dev, "HFI core resumed\n");
 
 	ret = hfi_core_init(core);
 	if (ret)
 		goto err_venus_shutdown;
+	dev_info(dev, "HFI core initialized\n");
 
 	ret = venus_firmware_check(core);
 	if (ret)
@@ -661,8 +681,16 @@ static __maybe_unused int venus_runtime_suspend(struct device *dev)
 	if (ret)
 		goto err_video_path;
 
+	if (core->arm9_path) {
+		ret = icc_set_bw(core->arm9_path, 0, 0);
+		if (ret)
+			goto err_arm9_path;
+	}
+
 	return ret;
 
+err_arm9_path:
+	icc_set_bw(core->video_path, kbps_to_icc(20000), 0);
 err_video_path:
 	icc_set_bw(core->cpucfg_path, kbps_to_icc(1000), 0);
 err_cpucfg_path:
@@ -698,18 +726,63 @@ static __maybe_unused int venus_runtime_resume(struct device *dev)
 	const struct venus_pm_ops *pm_ops = core->pm_ops;
 	int ret;
 
-	ret = icc_set_bw(core->video_path, kbps_to_icc(20000), 0);
-	if (ret)
-		return ret;
-
-	ret = icc_set_bw(core->cpucfg_path, kbps_to_icc(1000), 0);
-	if (ret)
-		return ret;
-
-	if (pm_ops->core_power) {
-		ret = pm_ops->core_power(core, POWER_ON);
+	/*
+	 * IRIS1 needs MMCX and the video islands powered before the video NoC
+	 * BCM can be voted. Vote the config path first so core_power can access
+	 * the registers, then bring up the power/clock domains, then vote the
+	 * data path.
+	 */
+	if (IS_IRIS1(core)) {
+		dev_info(dev, "IRIS1 resume: cpu-cfg vote\n");
+		ret = icc_set_bw(core->cpucfg_path, kbps_to_icc(1000), 0);
 		if (ret)
 			return ret;
+
+		dev_info(dev, "IRIS1 resume: core power on\n");
+		ret = pm_ops->core_power(core, POWER_ON);
+		if (ret) {
+			icc_set_bw(core->cpucfg_path, 0, 0);
+			return ret;
+		}
+		dev_info(dev, "IRIS1 resume: core powered\n");
+
+		dev_info(dev, "IRIS1 resume: video-mem vote\n");
+		ret = icc_set_bw(core->video_path, kbps_to_icc(20000), 0);
+		if (ret) {
+			pm_ops->core_power(core, POWER_OFF);
+			icc_set_bw(core->cpucfg_path, 0, 0);
+			return ret;
+		}
+
+		if (core->arm9_path) {
+			ret = icc_set_bw(core->arm9_path, kbps_to_icc(1000), 0);
+			if (ret) {
+				icc_set_bw(core->video_path, 0, 0);
+				pm_ops->core_power(core, POWER_OFF);
+				icc_set_bw(core->cpucfg_path, 0, 0);
+				return ret;
+			}
+		}
+	} else {
+		ret = icc_set_bw(core->video_path, kbps_to_icc(20000), 0);
+		if (ret)
+			return ret;
+
+		ret = icc_set_bw(core->cpucfg_path, kbps_to_icc(1000), 0);
+		if (ret)
+			return ret;
+
+		if (core->arm9_path) {
+			ret = icc_set_bw(core->arm9_path, kbps_to_icc(1000), 0);
+			if (ret)
+				return ret;
+		}
+
+		if (pm_ops->core_power) {
+			ret = pm_ops->core_power(core, POWER_ON);
+			if (ret)
+				return ret;
+		}
 	}
 
 	return hfi_core_resume(core, false);
@@ -1055,6 +1128,58 @@ static const struct venus_resources sc7180_res = {
 	.enc_nodename = "video-encoder",
 };
 
+static const struct freq_tbl sm8150_freq_table[] = {
+	{ 0, 533000000 },
+	{ 0, 444000000 },
+	{ 0, 365000000 },
+	{ 0, 338000000 },
+	{ 0, 240000000 },
+	{ 0, 200000000 },
+};
+
+static const struct bw_tbl sm8150_bw_table_enc[] = {
+	{ 1944000, 1954000, 0, 3711000, 0 }, /* 3840x2160@60 */
+	{  972000,  996000, 0, 1905000, 0 }, /* 3840x2160@30 */
+	{  489600,  645000, 0,  977000, 0 }, /* 1920x1080@60 */
+	{  244800,  332000, 0,  498000, 0 }, /* 1920x1080@30 */
+};
+
+static const struct bw_tbl sm8150_bw_table_dec[] = {
+	{ 2073600, 3929000, 0, 5551000, 0 }, /* 4096x2160@60 */
+	{ 1036800, 1987000, 0, 2797000, 0 }, /* 4096x2160@30 */
+	{  489600, 1040000, 0, 1298000, 0 }, /* 1920x1080@60 */
+	{  244800,  530000, 0,  659000, 0 }, /* 1920x1080@30 */
+};
+
+static const struct venus_resources sm8150_res = {
+	.freq_tbl = sm8150_freq_table,
+	.freq_tbl_size = ARRAY_SIZE(sm8150_freq_table),
+	.bw_tbl_enc = sm8150_bw_table_enc,
+	.bw_tbl_enc_size = ARRAY_SIZE(sm8150_bw_table_enc),
+	.bw_tbl_dec = sm8150_bw_table_dec,
+	.bw_tbl_dec_size = ARRAY_SIZE(sm8150_bw_table_dec),
+	.clks = { "iface", "vcodec0_bus", "vcodec1_bus", "core",
+		  "vcodec0_core", "vcodec1_core", "bus" },
+	.clks_num = 7,
+	.resets = { "bus", "core", "vcodec0", "vcodec1" },
+	.resets_num = 4,
+	.vcodec_pmdomains = (const char *[]) { "venus", "vcodec0", "vcodec1" },
+	.vcodec_pmdomains_num = 3,
+	.opp_pmdomain = (const char *[]) { "mmcx" },
+	.opp_pmdomain_num = 1,
+	.vcodec_num = 1,
+	.max_load = 3916800,
+	.hfi_version = HFI_VERSION_4XX,
+	.vpu_version = VPU_VERSION_IRIS1,
+	.vmem_id = VIDC_RESOURCE_NONE,
+	.vmem_size = 0,
+	.vmem_addr = 0,
+	.dma_mask = 0xe0000000 - 1,
+	.fwname = "qcom/venus-5.4/venus.mbn",
+	.dec_nodename = "video-decoder",
+	.enc_nodename = "video-encoder",
+};
+
 #if (!IS_ENABLED(CONFIG_VIDEO_QCOM_IRIS))
 static const struct freq_tbl sm8250_freq_table[] = {
 	{ 0, 444000000 },
@@ -1242,6 +1367,7 @@ static const struct of_device_id venus_dt_match[] = {
 	{ .compatible = "qcom,sdm660-venus", .data = &sdm660_res, },
 	{ .compatible = "qcom,sdm845-venus", .data = &sdm845_res, },
 	{ .compatible = "qcom,sdm845-venus-v2", .data = &sdm845_res_v2, },
+	{ .compatible = "qcom,sm8150-venus", .data = &sm8150_res, },
 #if (!IS_ENABLED(CONFIG_VIDEO_QCOM_IRIS))
 	{ .compatible = "qcom,sc7280-venus", .data = &sc7280_res, },
 	{ .compatible = "qcom,sm8250-venus", .data = &sm8250_res, },

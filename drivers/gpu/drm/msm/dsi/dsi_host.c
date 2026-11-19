@@ -8,6 +8,7 @@
 #include <linux/dma-mapping.h>
 #include <linux/err.h>
 #include <linux/interrupt.h>
+#include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/of.h>
 #include <linux/of_graph.h>
@@ -2164,23 +2165,53 @@ void msm_dsi_host_unregister(struct mipi_dsi_host *host)
 	}
 }
 
+/*
+ * In command mode the CMD_MDP engine streams the framebuffer over the link.
+ * Kicking off a command DMA while that engine is mid-frame is not allowed by
+ * the hardware (it reports "interleave op contention"), so wait for it to go
+ * idle first.
+ *
+ * DSI6G v1.2.0 and later ask the hardware to do this via
+ * DSI_TRIG_CTRL.BLOCK_DMA_WITHIN_FRAME, which is set up in dsi_ctrl_enable(),
+ * so the software wait is only needed on older revisions.
+ */
+static void dsi_wait4cmd_mode_mdp_idle(struct msm_dsi_host *msm_host)
+{
+	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
+	u32 status;
+	int ret;
+
+	/* Nothing is streaming if the host is not enabled, or in video mode */
+	if (!msm_host->power_on || !msm_host->enabled ||
+	    (msm_host->mode_flags & MIPI_DSI_MODE_VIDEO))
+		return;
+
+	if (cfg_hnd->major != MSM_DSI_VER_MAJOR_6G ||
+	    cfg_hnd->minor >= MSM_DSI_6G_VER_MINOR_V1_2)
+		return;
+
+	/* The engine goes idle between two frames, so a few frames of slack */
+	ret = readl_poll_timeout(msm_host->ctrl_base + REG_DSI_STATUS0, status,
+				 !(status & DSI_STATUS0_CMD_MODE_MDP_BUSY),
+				 2000, 200000);
+	if (ret)
+		DRM_DEV_ERROR_RATELIMITED(&msm_host->pdev->dev,
+					  "cmd mode MDP did not go idle\n");
+}
+
 int msm_dsi_host_xfer_prepare(struct mipi_dsi_host *host,
 				const struct mipi_dsi_msg *msg)
 {
 	struct msm_dsi_host *msm_host = to_msm_dsi_host(host);
 	const struct msm_dsi_cfg_handler *cfg_hnd = msm_host->cfg_hnd;
 
-	/* TODO: make sure dsi_cmd_mdp is idle.
-	 * Since DSI6G v1.2.0, we can set DSI_TRIG_CTRL.BLOCK_DMA_WITHIN_FRAME
-	 * to ask H/W to wait until cmd mdp is idle. S/W wait is not needed.
-	 * How to handle the old versions? Wait for mdp cmd done?
-	 */
-
 	/*
 	 * mdss interrupt is generated in mdp core clock domain
 	 * mdp clock need to be enabled to receive dsi interrupt
 	 */
 	pm_runtime_get_sync(&msm_host->pdev->dev);
+
+	dsi_wait4cmd_mode_mdp_idle(msm_host);
 	cfg_hnd->ops->link_clk_set_rate(msm_host);
 	cfg_hnd->ops->link_clk_enable(msm_host);
 

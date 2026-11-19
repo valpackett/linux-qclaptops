@@ -376,6 +376,7 @@ static const struct pwrseq_qcom_wcn_pdata pwrseq_wcn3990_of_data = {
 };
 
 static const char *const pwrseq_wcn6750_vregs[] = {
+	"vddio",
 	"vddaon",
 	"vddasd",
 	"vddpmu",
@@ -391,6 +392,7 @@ static const struct pwrseq_qcom_wcn_pdata pwrseq_wcn6750_of_data = {
 	.pwup_delay_ms = 50,
 	.gpio_enable_delay_ms = 5,
 	.targets = pwrseq_qcom_wcn_targets,
+	.has_vddio = true,
 };
 
 static const char *const pwrseq_wcn6855_vregs[] = {
