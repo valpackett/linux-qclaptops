@@ -24,6 +24,9 @@ long gntdev_ioctl_dmabuf_exp_from_refs(struct gntdev_priv *priv,
 long gntdev_ioctl_dmabuf_exp_wait_released(struct gntdev_priv *priv,
 					   struct ioctl_gntdev_dmabuf_exp_wait_released __user *u);
 
+long gntdev_ioctl_dmabuf_exp_set_release_eventfd(struct gntdev_priv *priv,
+						struct ioctl_gntdev_dmabuf_exp_set_release_eventfd __user *u);
+
 long gntdev_ioctl_dmabuf_imp_to_refs(struct gntdev_priv *priv,
 				     struct ioctl_gntdev_dmabuf_imp_to_refs __user *u);
 

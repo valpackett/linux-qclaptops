@@ -1049,6 +1049,9 @@ static long gntdev_ioctl(struct file *flip,
 
 	case IOCTL_GNTDEV_DMABUF_IMP_RELEASE:
 		return gntdev_ioctl_dmabuf_imp_release(priv, ptr);
+
+	case IOCTL_GNTDEV_DMABUF_EXP_SET_RELEASE_EVENTFD:
+		return gntdev_ioctl_dmabuf_exp_set_release_eventfd(priv, ptr);
 #endif
 
 	default:

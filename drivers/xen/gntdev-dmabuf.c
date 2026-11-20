@@ -10,6 +10,7 @@
 
 #include <linux/kernel.h>
 #include <linux/errno.h>
+#include <linux/eventfd.h>
 #include <linux/dma-buf.h>
 #include <linux/dma-direct.h>
 #include <linux/slab.h>
@@ -53,6 +54,8 @@ struct gntdev_dmabuf {
 	int nr_pages;
 	/* Pages of this buffer (only for dma-buf export). */
 	struct page **pages;
+	/* Eventfd to notify on release (only for dma-buf export). */
+	struct eventfd_ctx *release_eventfd;
 };
 
 struct gntdev_dmabuf_wait_obj {
@@ -310,6 +313,10 @@ static void dmabuf_exp_release(struct kref *kref)
 	struct gntdev_dmabuf *gntdev_dmabuf =
 		container_of(kref, struct gntdev_dmabuf, u.exp.refcount);
 
+	if (gntdev_dmabuf->release_eventfd) {
+		eventfd_signal(gntdev_dmabuf->release_eventfd);
+		eventfd_ctx_put(gntdev_dmabuf->release_eventfd);
+	}
 	dmabuf_exp_wait_obj_signal(gntdev_dmabuf->priv, gntdev_dmabuf);
 	list_del(&gntdev_dmabuf->next);
 	fput(gntdev_dmabuf->priv->filp);
@@ -770,6 +777,56 @@ long gntdev_ioctl_dmabuf_exp_wait_released(struct gntdev_priv *priv,
 
 	return dmabuf_exp_wait_released(priv->dmabuf_priv, op.fd,
 					op.wait_to_ms);
+}
+
+static struct gntdev_dmabuf *
+gntdev_get_exp_dmabuf_locked(struct gntdev_dmabuf_priv *priv, int fd)
+{
+	struct gntdev_dmabuf *gntdev_dmabuf, *ret = ERR_PTR(-ENOENT);
+	struct dma_buf *dmabuf;
+
+	lockdep_assert_held(&priv->lock);
+
+	dmabuf = dma_buf_get(fd);
+	if (IS_ERR(dmabuf))
+		return ERR_CAST(dmabuf);
+
+	list_for_each_entry(gntdev_dmabuf, &priv->exp_list, next)
+		if (gntdev_dmabuf->dmabuf == dmabuf) {
+			ret = gntdev_dmabuf;
+			break;
+		}
+
+	dma_buf_put(dmabuf);
+	return ret;
+}
+
+long gntdev_ioctl_dmabuf_exp_set_release_eventfd(struct gntdev_priv *priv,
+						struct ioctl_gntdev_dmabuf_exp_set_release_eventfd __user *u)
+{
+	struct ioctl_gntdev_dmabuf_exp_set_release_eventfd op;
+	struct gntdev_dmabuf *gntdev_dmabuf;
+	struct eventfd_ctx *ev_fd_ctx;
+
+	if (copy_from_user(&op, u, sizeof(op)) != 0)
+		return -EFAULT;
+
+	guard(mutex)(&priv->dmabuf_priv->lock);
+
+	gntdev_dmabuf = gntdev_get_exp_dmabuf_locked(priv->dmabuf_priv,
+						    op.buf_fd);
+	if (IS_ERR(gntdev_dmabuf))
+		return PTR_ERR(gntdev_dmabuf);
+
+	if (gntdev_dmabuf->release_eventfd)
+		return -EBUSY;
+
+	ev_fd_ctx = eventfd_ctx_fdget(op.eventfd);
+	if (IS_ERR(ev_fd_ctx))
+		return PTR_ERR(ev_fd_ctx);
+
+	gntdev_dmabuf->release_eventfd = ev_fd_ctx;
+	return 0;
 }
 
 long gntdev_ioctl_dmabuf_imp_to_refs(struct gntdev_priv *priv,
