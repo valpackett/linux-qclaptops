@@ -554,6 +554,7 @@ int virtgpu_dma_buf_import_sgt(struct virtio_gpu_mem_entry **ents,
 			       struct dma_buf_attachment *attach);
 int virtgpu_dma_buf_obj_resubmit(struct virtio_gpu_device *vgdev,
 				 struct virtio_gpu_object *bo);
+void virtgpu_dma_buf_unmap(struct virtio_gpu_object *bo);
 
 /* virtgpu_debugfs.c */
 void virtio_gpu_debugfs_init(struct drm_minor *minor);
