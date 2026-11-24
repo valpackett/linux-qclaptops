@@ -64,6 +64,19 @@ config USB4_DMA_TEST
 	  To compile this driver a module, choose M here. The module will be
 	  called thunderbolt_dma_test.
 
+config USB4_QCOM
+	tristate "Qualcomm USB4/Thunderbolt Support"
+	depends on USB4
+	depends on OF
+	depends on ARCH_QCOM || COMPILE_TEST
+	depends on COMMON_CLK && PM
+	help
+	  Say Y here to add support for the USB4 and Thunderbolt host
+	  routers found on Qualcomm SoCs.
+
+	  To compile the driver as a module, choose M here. The module
+	  will be called thunderbolt_qcom.
+
 config USB4_STREAM
 	tristate "Stream data over Thunderbolt/USB4 cable"
 	depends on USB4_CONFIGFS

@@ -193,6 +193,7 @@ struct tb_regs_switch_header {
 #define USB4_VERSION_MAJOR_MASK			GENMASK(7, 5)
 
 #define ROUTER_CS_1				0x01
+#define ROUTER_CS_1_UA				GENMASK(13, 8)
 #define ROUTER_CS_3				0x03
 #define ROUTER_CS_3_V				BIT(31)
 #define ROUTER_CS_4				0x04
@@ -388,6 +389,7 @@ struct tb_regs_port_header {
 #define PORT_CS_18_WOCS				BIT(16)
 #define PORT_CS_18_WODS				BIT(17)
 #define PORT_CS_18_WOU4S			BIT(18)
+#define PORT_CS_18_WOIDS			BIT(19)
 #define PORT_CS_18_CSA				BIT(22)
 #define PORT_CS_18_TIP				BIT(24)
 #define PORT_CS_19				0x13
@@ -397,6 +399,7 @@ struct tb_regs_port_header {
 #define PORT_CS_19_WOC				BIT(16)
 #define PORT_CS_19_WOD				BIT(17)
 #define PORT_CS_19_WOU4				BIT(18)
+#define PORT_CS_19_WOID				BIT(19)
 #define PORT_CS_19_START_ASYM			BIT(24)
 
 /* Display Port adapter registers */

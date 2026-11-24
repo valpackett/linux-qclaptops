@@ -197,23 +197,6 @@ static int tb_eeprom_read_n(struct tb_switch *sw, u16 offset, u8 *val,
 	return tb_eeprom_active(sw, false);
 }
 
-static u8 tb_crc8(u8 *data, int len)
-{
-	int i, j;
-	u8 val = 0xff;
-	for (i = 0; i < len; i++) {
-		val ^= data[i];
-		for (j = 0; j < 8; j++)
-			val = (val << 1) ^ ((val & 0x80) ? 7 : 0);
-	}
-	return val;
-}
-
-static u32 tb_crc32(void *data, size_t len)
-{
-	return ~crc32c(~0, data, len);
-}
-
 #define TB_DROM_DATA_START		13
 #define TB_DROM_HEADER_SIZE		22
 #define USB4_DROM_HEADER_SIZE		16
