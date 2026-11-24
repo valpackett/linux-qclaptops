@@ -9,6 +9,7 @@
 #ifndef TB_H_
 #define TB_H_
 
+#include <linux/crc32.h>
 #include <linux/debugfs.h>
 #include <linux/nvmem-provider.h>
 #include <linux/pci.h>
@@ -1328,6 +1329,25 @@ static inline unsigned int usb4_switch_version(const struct tb_switch *sw)
 static inline bool tb_switch_is_usb4(const struct tb_switch *sw)
 {
 	return usb4_switch_version(sw) > 0;
+}
+
+static inline u8 tb_crc8(u8 *data, int len)
+{
+	int i, j;
+	u8 val = 0xff;
+
+	for (i = 0; i < len; i++) {
+		val ^= data[i];
+		for (j = 0; j < 8; j++)
+			val = (val << 1) ^ ((val & 0x80) ? 7 : 0);
+	}
+
+	return val;
+}
+
+static inline u32 tb_crc32(void *data, size_t len)
+{
+	return ~crc32c(~0, data, len);
 }
 
 void usb4_switch_check_wakes(struct tb_switch *sw);
