@@ -3660,6 +3660,7 @@ int tb_switch_resume(struct tb_switch *sw, bool runtime)
  */
 void tb_switch_suspend(struct tb_switch *sw, bool runtime)
 {
+	struct tb_nhi *nhi = sw->tb->nhi;
 	unsigned int flags = 0;
 	struct tb_port *port;
 	int err;
@@ -3692,6 +3693,9 @@ void tb_switch_suspend(struct tb_switch *sw, bool runtime)
 	}
 
 	tb_switch_set_wake(sw, flags, runtime);
+
+	if (nhi->ops->pre_switch_suspend)
+		nhi->ops->pre_switch_suspend(nhi);
 
 	if (tb_switch_is_usb4(sw))
 		usb4_switch_set_sleep(sw);
