@@ -311,6 +311,41 @@ static void ring_write_descriptors(struct tb_ring *ring, bool notify)
 }
 
 /*
+ * ring_harvest() - collect completed frames
+ * @ring: Ring to collect the frames from
+ * @done: List to move the completed frames to
+ *
+ * Moves all completed frames from the ring buffer to @done and writes new
+ * frames to the ring buffer.
+ *
+ * ring->lock is held.
+ */
+static void ring_harvest(struct tb_ring *ring, struct list_head *done)
+{
+	struct ring_frame *frame;
+
+	lockdep_assert_held(&ring->lock);
+
+	while (!ring_empty(ring)) {
+		if (!(ring->descriptors[ring->tail].flags
+				& RING_DESC_COMPLETED))
+			break;
+		frame = list_first_entry(&ring->in_flight, typeof(*frame),
+					 list);
+		list_move_tail(&frame->list, done);
+		if (!ring->is_tx) {
+			frame->size = ring->descriptors[ring->tail].length;
+			frame->eof = ring->descriptors[ring->tail].eof;
+			frame->sof = ring->descriptors[ring->tail].sof;
+			frame->flags = ring->descriptors[ring->tail].flags;
+		}
+		frame->ring = ring;
+		ring->tail = (ring->tail + 1) % ring->size;
+	}
+	ring_write_descriptors(ring, true);
+}
+
+/*
  * ring_work() - progress completed frames
  *
  * If the ring is shutting down then all frames are marked as canceled and
@@ -337,22 +372,7 @@ static void ring_work(struct work_struct *work)
 		goto invoke_callback;
 	}
 
-	while (!ring_empty(ring)) {
-		if (!(ring->descriptors[ring->tail].flags
-				& RING_DESC_COMPLETED))
-			break;
-		frame = list_first_entry(&ring->in_flight, typeof(*frame),
-					 list);
-		list_move_tail(&frame->list, &done);
-		if (!ring->is_tx) {
-			frame->size = ring->descriptors[ring->tail].length;
-			frame->eof = ring->descriptors[ring->tail].eof;
-			frame->sof = ring->descriptors[ring->tail].sof;
-			frame->flags = ring->descriptors[ring->tail].flags;
-		}
-		ring->tail = (ring->tail + 1) % ring->size;
-	}
-	ring_write_descriptors(ring, true);
+	ring_harvest(ring, &done);
 
 invoke_callback:
 	/* allow callbacks to schedule new work */
@@ -369,6 +389,35 @@ invoke_callback:
 	}
 
 	wake_up(&ring->wait);
+}
+
+/*
+ * ring_process_completions() - invoke the callbacks of completed frames
+ * @done: Frames collected by ring_harvest(), possibly from several rings
+ *
+ * The frames of each ring are contiguous in @done. Like ring_work(), wake
+ * up the waiters of a ring once the callbacks of all its frames have run.
+ */
+static void ring_process_completions(struct list_head *done)
+{
+	struct ring_frame *frame;
+	struct tb_ring *ring;
+
+	while (!list_empty(done)) {
+		frame = list_first_entry(done, typeof(*frame), list);
+		ring = frame->ring;
+		/*
+		 * The callback may reenqueue or delete frame.
+		 * Do not hold on to it.
+		 */
+		list_del_init(&frame->list);
+		if (frame->callback)
+			frame->callback(ring, frame, false);
+
+		if (list_empty(done) ||
+		    list_first_entry(done, typeof(*frame), list)->ring != ring)
+			wake_up(&ring->wait);
+	}
 }
 
 int __tb_ring_enqueue(struct tb_ring *ring, struct ring_frame *frame, bool more)
@@ -819,6 +868,19 @@ static bool tb_ring_empty(struct tb_ring *ring)
 	return list_empty(&ring->in_flight);
 }
 
+/*
+ * ring_sync_irq() - wait for the interrupt handler of a ring
+ *
+ * nhi_msi_thread() invokes the callbacks of the frames it has harvested
+ * after dropping the locks, so make sure it has finished with any frames
+ * of a ring that has been stopped or dissociated from the NHI.
+ */
+static void ring_sync_irq(struct tb_ring *ring)
+{
+	if (ring->irq > 0)
+		synchronize_irq(ring->irq);
+}
+
 /**
  * tb_ring_flush() - Waits for a ring to be empty
  * @ring: Ring to wait
@@ -881,6 +943,8 @@ err:
 	spin_unlock(&ring->lock);
 	spin_unlock_irq(&ring->nhi->lock);
 
+	ring_sync_irq(ring);
+
 	/*
 	 * schedule ring->work to invoke callbacks on all remaining frames.
 	 */
@@ -906,7 +970,7 @@ void tb_ring_free(struct tb_ring *ring)
 	spin_lock_irq(&ring->nhi->lock);
 	/*
 	 * Dissociate the ring from the NHI. This also ensures that
-	 * nhi_interrupt_work cannot reschedule ring->work.
+	 * nhi_msi_thread() cannot harvest its frames anymore.
 	 */
 	if (ring->is_tx)
 		ring->nhi->tx_rings[ring->hop] = NULL;
@@ -918,6 +982,8 @@ void tb_ring_free(struct tb_ring *ring)
 			 RING_TYPE(ring), ring->hop);
 	}
 	spin_unlock_irq(&ring->nhi->lock);
+
+	ring_sync_irq(ring);
 
 	if (nhi->ops->release_ring_irq)
 		nhi->ops->release_ring_irq(ring);
@@ -935,8 +1001,8 @@ void tb_ring_free(struct tb_ring *ring)
 
 	/*
 	 * ring->work can no longer be scheduled (it is scheduled only
-	 * by nhi_interrupt_work, ring_stop and ring_msix). Wait for it
-	 * to finish before freeing the ring.
+	 * by ring_stop and ring_msix). Wait for it to finish before
+	 * freeing the ring.
 	 */
 	flush_work(&ring->work);
 	lockdep_unregister_key(&ring->lock_key);
@@ -1022,16 +1088,18 @@ enum nhi_fw_mode nhi_mailbox_mode(struct tb_nhi *nhi)
 	return (enum nhi_fw_mode)val;
 }
 
-void nhi_interrupt_work(struct work_struct *work)
+irqreturn_t nhi_msi_thread(int irq, void *data)
 {
-	struct tb_nhi *nhi = container_of(work, typeof(*nhi), interrupt_work);
+	struct tb_nhi *nhi = data;
+	LIST_HEAD(completed_frames);
+	unsigned long flags;
 	int value = 0; /* Suppress uninitialized usage warning. */
 	int bit;
 	int hop = -1;
 	int type = 0; /* current interrupt type 0: TX, 1: RX, 2: RX overflow */
 	struct tb_ring *ring;
 
-	spin_lock_irq(&nhi->lock);
+	spin_lock_irqsave(&nhi->lock, flags);
 
 	/*
 	 * Starting at REG_RING_NOTIFY_BASE there are three status bitfields
@@ -1073,17 +1141,28 @@ void nhi_interrupt_work(struct work_struct *work)
 		}
 
 		spin_lock(&ring->lock);
-		__ring_interrupt(ring);
+		/*
+		 * Harvest the completions right away instead of deferring
+		 * to ring->work, so that the RX buffers are reposted without
+		 * another scheduling delay during a burst.
+		 */
+		if (ring->start_poll)
+			__ring_interrupt(ring);
+		else if (ring->running)
+			ring_harvest(ring, &completed_frames);
 		spin_unlock(&ring->lock);
 	}
-	spin_unlock_irq(&nhi->lock);
+	spin_unlock_irqrestore(&nhi->lock, flags);
+
+	if (!list_empty(&completed_frames))
+		ring_process_completions(&completed_frames);
+
+	return IRQ_HANDLED;
 }
 
 irqreturn_t nhi_msi(int irq, void *data)
 {
-	struct tb_nhi *nhi = data;
-	schedule_work(&nhi->interrupt_work);
-	return IRQ_HANDLED;
+	return IRQ_WAKE_THREAD;
 }
 
 static int __nhi_suspend_noirq(struct device *dev, bool wakeup)
