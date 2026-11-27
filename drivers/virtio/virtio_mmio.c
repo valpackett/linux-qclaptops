@@ -604,6 +604,7 @@ static int virtio_mmio_probe(struct platform_device *pdev)
 	vm_dev->base = devm_platform_ioremap_resource(pdev, 0);
 	if (IS_ERR(vm_dev->base)) {
 		rc = PTR_ERR(vm_dev->base);
+		dev_warn(&pdev->dev, "ioremap mem %d\n", rc);
 		goto free_vm_dev;
 	}
 
@@ -614,6 +615,7 @@ static int virtio_mmio_probe(struct platform_device *pdev)
 		rc = -ENODEV;
 		goto free_vm_dev;
 	}
+	dev_warn(&pdev->dev, "mmio magic ok\n");
 
 	/* Check device version */
 	vm_dev->version = readl(vm_dev->base + VIRTIO_MMIO_VERSION);
@@ -657,6 +659,7 @@ static int virtio_mmio_probe(struct platform_device *pdev)
 	platform_set_drvdata(pdev, vm_dev);
 
 	rc = register_virtio_device(&vm_dev->vdev);
+	dev_warn(&pdev->dev, "register_virtio_device %d\n", rc);
 	if (rc)
 		put_device(&vm_dev->vdev.dev);
 

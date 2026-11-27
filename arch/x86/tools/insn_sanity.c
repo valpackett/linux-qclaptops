@@ -14,6 +14,10 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
+#ifndef __attribute_const__
+#warning wat..
+#define __attribute_const__             __attribute__((__const__))
+#endif
 #include <asm/insn.h>
 #include <inat.c>
 #include <insn.c>
