@@ -199,20 +199,6 @@ void virtgpu_dma_buf_unmap(struct virtio_gpu_object *bo)
 	}
 }
 
-static void virtgpu_dma_buf_free_obj(struct drm_gem_object *obj)
-{
-	struct virtio_gpu_object *bo = gem_to_virtio_gpu_obj(obj);
-	struct virtio_gpu_device *vgdev = obj->dev->dev_private;
-
-	if (bo->created) {
-		virtio_gpu_remove_from_restore_list(bo);
-		virtio_gpu_cmd_unref_resource(vgdev, bo, false);
-		virtio_gpu_notify(vgdev);
-		return;
-	}
-	virtio_gpu_cleanup_object(bo);
-}
-
 static int virtgpu_dma_buf_init_obj(struct drm_device *dev,
 				    struct virtio_gpu_object *bo,
 				    struct dma_buf_attachment *attach)
@@ -227,7 +213,7 @@ static int virtgpu_dma_buf_init_obj(struct drm_device *dev,
 
 	ret = virtio_gpu_resource_id_get(vgdev, &bo->hw_res_handle);
 	if (ret) {
-		virtgpu_dma_buf_free_obj(&bo->base.base);
+		virtio_gpu_free_object(&bo->base.base);
 		return ret;
 	}
 
@@ -267,7 +253,7 @@ err_import:
 	dma_buf_unpin(attach);
 err_pin:
 	dma_resv_unlock(resv);
-	virtgpu_dma_buf_free_obj(&bo->base.base);
+	virtio_gpu_free_object(&bo->base.base);
 	return ret;
 }
 
@@ -302,7 +288,7 @@ int virtgpu_dma_buf_obj_resubmit(struct virtio_gpu_device *vgdev,
 }
 
 static const struct drm_gem_object_funcs virtgpu_gem_dma_buf_funcs = {
-	.free = virtgpu_dma_buf_free_obj,
+	.free = virtio_gpu_free_object,
 	.open = virtio_gpu_gem_object_open,
 	.close = virtio_gpu_gem_object_close,
 };
