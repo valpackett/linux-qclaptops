@@ -548,6 +548,7 @@ void tb_domain_remove(struct tb *tb)
 
 	device_unregister(&tb->dev);
 }
+EXPORT_SYMBOL_GPL(tb_domain_remove);
 
 /**
  * tb_domain_suspend_noirq() - Suspend a domain
@@ -647,6 +648,7 @@ int tb_domain_runtime_suspend(struct tb *tb)
 	tb_ctl_stop(tb->ctl);
 	return 0;
 }
+EXPORT_SYMBOL_GPL(tb_domain_runtime_suspend);
 
 int tb_domain_runtime_resume(struct tb *tb)
 {
@@ -658,6 +660,7 @@ int tb_domain_runtime_resume(struct tb *tb)
 	}
 	return 0;
 }
+EXPORT_SYMBOL_GPL(tb_domain_runtime_resume);
 
 /**
  * tb_domain_disapprove_switch() - Disapprove switch
