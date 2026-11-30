@@ -1482,7 +1482,7 @@ static void qcusb4_pcie_work(struct work_struct *work)
 	struct device *dev = qcusb4->nhi.dev;
 
 	/* Hotplug doesn't work so just delay pcie probe to get coldplug. Big brain moves only */
-	fsleep(6 * USEC_PER_SEC);
+	// fsleep(6 * USEC_PER_SEC);
 
 	guard(mutex)(&qcusb4->pcie_lock);
 

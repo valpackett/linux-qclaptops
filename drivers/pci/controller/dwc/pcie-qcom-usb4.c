@@ -334,10 +334,8 @@ static int qcom_usb4_pcie_start_link(struct dw_pcie *pci)
 	ret = read_poll_timeout(dw_pcie_readw_dbi, val, val & PCI_EXP_SLTSTA_PDS,
 				500, QCOM_USB4_PCIE_PRESENCE_US, false, pci,
 				exp + PCI_EXP_SLTSTA);
-	if (ret && pcie->cfg->x1e80100) {
-		dev_dbg(dev, "root port reports no card (slot status %#x)\n", val);
-	} else if (ret) {
-		dev_dbg(dev, "no tunnel present at the root port\n");
+	if (ret) {
+		dev_info(dev, "no tunnel present at the root port (slot status %#x)\n", val);
 		return -ENODEV;
 	}
 
@@ -520,7 +518,7 @@ static void qcom_usb4_pcie_configure(struct qcom_usb4_pcie *pcie)
 
 	qcom_usb4_pcie_dbi_update(pci, DBI_644, BIT(0), 0);
 	qcom_usb4_pcie_dbi_update(pci, DBI_B90, BIT(8), BIT(8));
-	if (!pcie->cfg->x1e80100)
+	// if (!pcie->cfg->x1e80100)
 		qcom_usb4_pcie_dbi_update(pci, DBI_B4C, DBI_B4C_FIELD,
 					  FIELD_PREP(DBI_B4C_FIELD, DBI_B4C_VAL));
 	qcom_usb4_pcie_dbi_update(pci, DBI_TIMER_CTRL_MAX_FUNC_NUM, DBI_TIMER_MOD_ACK_NAK,
@@ -559,7 +557,7 @@ static void qcom_usb4_pcie_configure(struct qcom_usb4_pcie *pcie)
 	 * then raised to nobody, and can be found at the interrupt controller.
 	 */
 	writel(PARF_INT_ALL_LINK_DOWN, pcie->parf + PARF_INT_ALL_MASK);
-	if (!pcie->cfg->x1e80100)
+	// if (!pcie->cfg->x1e80100)
 		writel(readl(pcie->parf + PARF_4A0) & ~BIT(0), pcie->parf + PARF_4A0);
 }
 
