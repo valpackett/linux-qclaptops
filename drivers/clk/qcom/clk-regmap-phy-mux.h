@@ -30,4 +30,12 @@ struct clk_regmap_phy_mux {
 
 extern const struct clk_ops clk_regmap_phy_mux_ops;
 
+/*
+ * Rate-based variant used by the x1e80100 USB4 clock muxes only: the mux is
+ * selected by clk_set_rate() (ULONG_MAX = PHY source, 19.2 MHz = XO source)
+ * instead of by enable/disable, so the branch clock can stay enabled while the
+ * mux is parked on the XO source. See clk-regmap-phy-mux.c.
+ */
+extern const struct clk_ops clk_regmap_phy_mux_rate_ops;
+
 #endif
