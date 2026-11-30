@@ -97,6 +97,8 @@ struct qcom_usb4 {
 	bool mmio_ok;
 	/* Last level requested through rcdev, replayed when the router comes back */
 	bool pcie_rst_asserted;
+	/* Last PERST# level requested through rcdev, replayed when the router comes back */
+	bool pcie_perst_asserted;
 
 	struct pinctrl *pinctrl;
 	struct pinctrl_state *pinctrl_active;
