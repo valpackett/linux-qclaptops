@@ -535,7 +535,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_dp0_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_dp0_clk_src",
 			.parent_data = gcc_parent_data_13,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -546,7 +546,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_dp1_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_dp1_clk_src",
 			.parent_data = gcc_parent_data_14,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -557,7 +557,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_p2rr2p_pipe_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_p2rr2p_pipe_clk_src",
 			.parent_data = gcc_parent_data_15,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -568,7 +568,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_pcie_pipe_mux_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_pcie_pipe_mux_clk_src",
 			.parent_data = gcc_parent_data_16,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -579,7 +579,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_rx0_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_rx0_clk_src",
 			.parent_data = gcc_parent_data_17,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -590,7 +590,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_rx1_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_rx1_clk_src",
 			.parent_data = gcc_parent_data_18,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -601,7 +601,7 @@ static struct clk_regmap_phy_mux gcc_usb4_0_phy_sys_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_0_phy_sys_clk_src",
 			.parent_data = gcc_parent_data_19,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -612,7 +612,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_dp0_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_dp0_clk_src",
 			.parent_data = gcc_parent_data_20,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -623,7 +623,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_dp1_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_dp1_clk_src",
 			.parent_data = gcc_parent_data_21,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -634,7 +634,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_p2rr2p_pipe_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_p2rr2p_pipe_clk_src",
 			.parent_data = gcc_parent_data_22,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -645,7 +645,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_pcie_pipe_mux_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_pcie_pipe_mux_clk_src",
 			.parent_data = gcc_parent_data_23,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -656,7 +656,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_rx0_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_rx0_clk_src",
 			.parent_data = gcc_parent_data_24,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -667,7 +667,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_rx1_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_rx1_clk_src",
 			.parent_data = gcc_parent_data_25,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -678,7 +678,7 @@ static struct clk_regmap_phy_mux gcc_usb4_1_phy_sys_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_1_phy_sys_clk_src",
 			.parent_data = gcc_parent_data_26,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -689,7 +689,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_dp0_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_dp0_clk_src",
 			.parent_data = gcc_parent_data_27,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -700,7 +700,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_dp1_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_dp1_clk_src",
 			.parent_data = gcc_parent_data_28,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -711,7 +711,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_p2rr2p_pipe_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_p2rr2p_pipe_clk_src",
 			.parent_data = gcc_parent_data_29,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -722,7 +722,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_pcie_pipe_mux_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_pcie_pipe_mux_clk_src",
 			.parent_data = gcc_parent_data_30,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -733,7 +733,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_rx0_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_rx0_clk_src",
 			.parent_data = gcc_parent_data_31,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -744,7 +744,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_rx1_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_rx1_clk_src",
 			.parent_data = gcc_parent_data_32,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
@@ -755,7 +755,7 @@ static struct clk_regmap_phy_mux gcc_usb4_2_phy_sys_clk_src = {
 		.hw.init = &(const struct clk_init_data) {
 			.name = "gcc_usb4_2_phy_sys_clk_src",
 			.parent_data = gcc_parent_data_33,
-			.ops = &clk_regmap_phy_mux_ops,
+			.ops = &clk_regmap_phy_mux_rate_ops,
 		},
 	},
 };
