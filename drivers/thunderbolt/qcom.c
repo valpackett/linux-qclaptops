@@ -36,6 +36,8 @@
 #include <linux/usb/typec.h>
 #include <linux/workqueue.h>
 
+#include <dt-bindings/reset/qcom,glymur-usb4.h>
+
 #include "nhi.h"
 #include "nhi_regs.h"
 #include "qcom.h"
@@ -136,6 +138,16 @@
  #define PCIEAP_IRQ_PE_ASSERT		BIT(2)
 #define PCIEAP_CONFIG_IRQ_MASK		0x10
 #define PCIEAP_CONFIG_IRQ_CLEAR		0x14
+
+/*
+ * The adapter block, in the "pcie" region. Bit 22 is set on a USB4 v2 router
+ * once the pipe is released; it is the same bit as PCIEAP_TX_CFG below.
+ * PERST# requests follow it: the router clears a bit once it has acted on it.
+ */
+#define PCIEAP_PERST			0x8
+ #define PCIEAP_PERST_ASSERT		BIT(0)
+ #define PCIEAP_PERST_DEASSERT		BIT(1)
+ #define PCIEAP_PERST_TIMEOUT_US		10000
 
 /* PCIEAP (USB4 v2 router) registers */
 #define PCIEAP_TX_CFG			0x0
@@ -582,6 +594,18 @@ static irqreturn_t qcom_usb4_fw_irq_thread(int irq, void *data)
 }
 
 #define rcdev_to_qcusb4(rcdev)	container_of(rcdev, struct qcom_usb4, rcdev)
+
+static int qcusb4_pcie_perst(struct qcom_usb4 *qcusb4, u32 request)
+{
+	void __iomem *reg = qcusb4->pcie_ap + PCIEAP_PERST;
+	u32 val;
+
+	writel(readl(reg) | request, reg);
+
+	return readl_poll_timeout(reg, val, !(val & request), 100,
+				  PCIEAP_PERST_TIMEOUT_US);
+}
+
 static void qcusb4_pcie_sync_rst_apply(struct qcom_usb4 *qcusb4)
 {
 	u32 val;
@@ -604,6 +628,14 @@ static void qcusb4_pcie_sync_rst_apply(struct qcom_usb4 *qcusb4)
 	}
 }
 
+static void qcusb4_pcie_perst_apply(struct qcom_usb4 *qcusb4)
+{
+	lockdep_assert_held(&qcusb4->rst_lock);
+
+	qcusb4_pcie_perst(qcusb4, qcusb4->pcie_perst_asserted ?
+				       PCIEAP_PERST_ASSERT : PCIEAP_PERST_DEASSERT);
+}
+
 static int __qcusb4_pcie_sync_rst_set(struct qcom_usb4 *qcusb4, bool assert)
 {
 	guard(mutex)(&qcusb4->rst_lock);
@@ -621,16 +653,47 @@ static int __qcusb4_pcie_sync_rst_set(struct qcom_usb4 *qcusb4, bool assert)
 	return 0;
 }
 
+static int __qcusb4_pcie_perst_set(struct qcom_usb4 *qcusb4, bool assert)
+{
+	guard(mutex)(&qcusb4->rst_lock);
+
+	qcusb4->pcie_perst_asserted = assert;
+
+	/* Same rule as the sync reset: only touch the registers while clocked. */
+	if (qcusb4->mmio_ok)
+		qcusb4_pcie_perst_apply(qcusb4);
+
+	return 0;
+}
+
 static int qcusb4_pcie_sync_rst_assert(struct reset_controller_dev *rcdev,
 				       unsigned long id)
 {
-	return __qcusb4_pcie_sync_rst_set(rcdev_to_qcusb4(rcdev), true);
+	struct qcom_usb4 *qcusb4 = rcdev_to_qcusb4(rcdev);
+
+	switch (id) {
+	case QCOM_GLYMUR_USB4_PCIE_PIPE:
+		return __qcusb4_pcie_sync_rst_set(qcusb4, true);
+	case QCOM_GLYMUR_USB4_PCIE_PERST:
+		return __qcusb4_pcie_perst_set(qcusb4, true);
+	}
+
+	return -EINVAL;
 }
 
 static int qcusb4_pcie_sync_rst_deassert(struct reset_controller_dev *rcdev,
 					 unsigned long id)
 {
-	return __qcusb4_pcie_sync_rst_set(rcdev_to_qcusb4(rcdev), false);
+	struct qcom_usb4 *qcusb4 = rcdev_to_qcusb4(rcdev);
+
+	switch (id) {
+	case QCOM_GLYMUR_USB4_PCIE_PIPE:
+		return __qcusb4_pcie_sync_rst_set(qcusb4, false);
+	case QCOM_GLYMUR_USB4_PCIE_PERST:
+		return __qcusb4_pcie_perst_set(qcusb4, false);
+	}
+
+	return -EINVAL;
 }
 
 static const struct reset_control_ops qcusb4_pcie_sync_rst_ops = {
@@ -1195,8 +1258,10 @@ static int qcusb4_power_up(struct qcom_usb4 *qcusb4, bool cold, bool link)
 		qcusb4->mmio_ok = true;
 
 		/* Apply whatever the PCIe controller asked for while the router was asleep */
-		if (!cold)
+		if (!cold) {
 			qcusb4_pcie_sync_rst_apply(qcusb4);
+			qcusb4_pcie_perst_apply(qcusb4);
+		}
 	}
 
 	if (cold) {
@@ -2207,7 +2272,7 @@ static int qcom_usb4_probe(struct platform_device *pdev)
 	qcusb4->rcdev.owner = THIS_MODULE;
 	qcusb4->rcdev.ops = &qcusb4_pcie_sync_rst_ops;
 	qcusb4->rcdev.of_node = dev->of_node;
-	qcusb4->rcdev.nr_resets = 1;
+	qcusb4->rcdev.nr_resets = QCOM_GLYMUR_USB4_PCIE_PERST + 1;
 	ret = devm_reset_controller_register(dev, &qcusb4->rcdev);
 	if (ret)
 		return dev_err_probe(dev, ret, "Failed to register reset controller\n");
