@@ -774,28 +774,26 @@ static int gmc_v12_0_mc_init(struct amdgpu_device *adev)
 			return r;
 	}
 
-#ifdef CONFIG_X86_64
 	/*
 	 * SPM-backed devices resolve the aperture from SRAT during early_init.
-	 * For native A+A (non-VF) or APU, override aper_base using mmhub
-	 * offset. Otherwise derive the aperture from BAR 0.
+	 * Otherwise derive it from BAR 0.
 	 */
 	if (!amdgpu_virt_vram_is_spm(adev)) {
-		if (!amdgpu_sriov_vf(adev) &&
-		    (((adev->flags & AMD_IS_APU) &&
-		      !amdgpu_passthrough(adev)) ||
-		     adev->gmc.xgmi.connected_to_cpu)) {
-			adev->gmc.aper_base =
-				adev->mmhub.funcs->get_mc_fb_offset(adev) +
-				adev->gmc.xgmi.physical_node_id *
-				adev->gmc.xgmi.node_segment_size;
-			adev->gmc.aper_size = adev->gmc.real_vram_size;
-		} else {
-			adev->gmc.aper_base =
-				pci_resource_start(adev->pdev, 0);
-			adev->gmc.aper_size =
-				pci_resource_len(adev->pdev, 0);
-		}
+		adev->gmc.aper_base = pci_resource_start(adev->pdev, 0);
+		adev->gmc.aper_size = pci_resource_len(adev->pdev, 0);
+	}
+
+#ifdef CONFIG_X86_64
+	/* For native A+A (non-VF) or APU, override aper_base using mmhub offset. */
+	if (!amdgpu_virt_vram_is_spm(adev) &&
+	    !amdgpu_sriov_vf(adev) &&
+	    (((adev->flags & AMD_IS_APU) && !amdgpu_passthrough(adev)) ||
+	     adev->gmc.xgmi.connected_to_cpu)) {
+		adev->gmc.aper_base =
+			adev->mmhub.funcs->get_mc_fb_offset(adev) +
+			adev->gmc.xgmi.physical_node_id *
+			adev->gmc.xgmi.node_segment_size;
+		adev->gmc.aper_size = adev->gmc.real_vram_size;
 	}
 #endif
 	/* In case the PCI BAR is larger than the actual amount of vram */
