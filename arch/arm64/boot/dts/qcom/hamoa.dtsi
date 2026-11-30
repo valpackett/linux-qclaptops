@@ -5722,6 +5722,401 @@
 			};
 		};
 
+		usb4_router0: usb4-router@15600000 {
+			compatible = "qcom,x1e80100-usb4-hr";
+			reg = <0x0 0x15600000 0x0 0x70>,
+			      <0x0 0x15600070 0x0 0x500>,
+			      <0x0 0x15601000 0x0 0x1000>,
+			      <0x0 0x15602000 0x0 0x1000>,
+			      <0x0 0x15603000 0x0 0x1000>,
+			      <0x0 0x15604000 0x0 0x1000>,
+			      <0x0 0x15605000 0x0 0x1000>,
+			      <0x0 0x15606000 0x0 0x400>,
+			      <0x0 0x15606400 0x0 0xc00>,
+			      <0x0 0x15607000 0x0 0x400>,
+			      <0x0 0x15607400 0x0 0xc00>,
+			      <0x0 0x15608000 0x0 0x70>,
+			      <0x0 0x15608070 0x0 0x500>,
+			      <0x0 0x15609000 0x0 0x4000>,
+			      <0x0 0x1560d000 0x0 0x1000>,
+			      <0x0 0x1560e000 0x0 0x1000>,
+			      <0x0 0x1560f000 0x0 0x1000>,
+			      <0x0 0x15610000 0x0 0x800>,
+			      <0x0 0x15610800 0x0 0x800>,
+			      <0x0 0x15611000 0x0 0x1000>,
+			      <0x0 0x15612000 0x0 0x1000>,
+			      <0x0 0x15613000 0x0 0xe000>,
+			      <0x0 0x15621000 0x0 0x2000>,
+			      <0x0 0x15623000 0x0 0x2000>,
+			      <0x0 0x1563f000 0x0 0x40000>,
+			      <0x0 0x1567f000 0x0 0x1000>,
+			      <0x0 0x15680000 0x0 0x1000>,
+			      <0x0 0x15681000 0x0 0x1000>,
+			      <0x0 0x15682000 0x0 0x1000>;
+			reg-names = "router_cs",
+				    "tmu_cs",
+				    "hia_cs",
+				    "lane0_cs",
+				    "lane1_cs",
+				    "pcie_cs",
+				    "usb_cs",
+				    "dpin0_cs",
+				    "dpin0_path_cs",
+				    "dpin1_cs",
+				    "dpin1_path_cs",
+				    "router_cfg",
+				    "tmu_cfg",
+				    "hia",
+				    "port_group",
+				    "pcie",
+				    "usb",
+				    "cp",
+				    "cp_ram",
+				    "msgbus",
+				    "sideband",
+				    "uc_ram",
+				    "uc_per",
+				    "uc_mbox",
+				    "nhi",
+				    "cfg",
+				    "debug",
+				    "usb_cfg",
+				    "pcie_cfg";
+
+			interrupts-extended = <&intc GIC_SPI 472 IRQ_TYPE_LEVEL_HIGH>,
+					      <&intc GIC_SPI 255 IRQ_TYPE_EDGE_RISING>,
+					      <&intc GIC_SPI 579 IRQ_TYPE_LEVEL_HIGH>,
+					      <&intc GIC_SPI 473 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "ring_data",
+					  "wake",
+					  "fw",
+					  "pcieap";
+
+			clocks = <&gcc GCC_USB4_0_MASTER_CLK>,
+				 <&gcc GCC_USB4_0_TMU_CLK>,
+				 <&gcc GCC_USB4_0_CFG_AHB_CLK>,
+				 <&gcc GCC_AGGRE_USB4_0_AXI_CLK>,
+				 <&gcc GCC_USB4_0_SB_IF_CLK>,
+				 <&gcc GCC_USB4_0_SYS_CLK>,
+				 <&gcc GCC_USB4_0_PHY_RX0_CLK>,
+				 <&gcc GCC_USB4_0_PHY_RX1_CLK>,
+				 <&gcc GCC_USB4_0_DP0_CLK>,
+				 <&gcc GCC_USB4_0_DP1_CLK>,
+				 <&gcc GCC_USB4_0_PHY_PCIE_PIPE_CLK>,
+				 <&gcc GCC_USB4_0_PHY_USB_PIPE_CLK>,
+				 <&gcc GCC_CFG_NOC_USB_ANOC_SOUTH_AHB_CLK>,
+				 <&gcc GCC_CFG_NOC_USB_ANOC_AHB_CLK>;
+			clock-names = "master",
+				      "tmu",
+				      "ahb",
+				      "axi",
+				      "sb",
+				      "sys",
+				      "phy_rx0",
+				      "phy_rx1",
+				      "dp0",
+				      "dp1",
+				      "pcie_pipe",
+				      "usb_pipe",
+				      "noc_aggr_south",
+				      "noc_sys";
+
+			assigned-clocks = <&gcc GCC_USB4_0_TMU_CLK>;
+			assigned-clock-rates = <250000000>;
+
+			resets = <&gcc GCC_USB4_0_BCR>,
+				 <&gcc GCC_USB4_0_MISC_USB4_SYS_BCR>,
+				 <&gcc GCC_USB4_0_MISC_RX_CLK_0_BCR>,
+				 <&gcc GCC_USB4_0_MISC_RX_CLK_1_BCR>,
+				 <&gcc GCC_USB4_0_MISC_USB_PIPE_BCR>,
+				 <&gcc GCC_USB4_0_MISC_PCIE_PIPE_BCR>,
+				 <&gcc GCC_USB4_0_MISC_TMU_BCR>,
+				 <&gcc GCC_USB4_0_MISC_SB_IF_BCR>,
+				 <&gcc GCC_USB4_0_MISC_HIA_MSTR_BCR>,
+				 <&gcc GCC_USB4_0_MISC_AHB_BCR>,
+				 <&gcc GCC_USB4_0_MISC_DP0_MAX_PCLK_BCR>,
+				 <&gcc GCC_USB4_0_MISC_DP1_MAX_PCLK_BCR>;
+			reset-names = "core",
+				      "sys",
+				      "rx0",
+				      "rx1",
+				      "usb_pipe",
+				      "pcie_pipe",
+				      "tmu",
+				      "sideband_iface",
+				      "hia_master",
+				      "ahb",
+				      "dp0",
+				      "dp1";
+
+			power-domains = <&gcc GCC_USB4_0_GDSC>,
+					<&gcc GCC_PCIE_0_TUNNEL_GDSC>;
+			power-domain-names = "usb4",
+					     "pcie";
+
+			phys = <&usb_1_ss0_qmpphy QMP_USB43DP_USB4_PHY>;
+			phy-names = "usb4";
+			iommus = <&apps_smmu 0x1440 0x0>;
+			pinctrl-0 = <&usb4_0_sb_active>;
+			pinctrl-1 = <&usb4_0_sb_reset>;
+			pinctrl-names = "default", "reset";
+			#reset-cells = <1>;
+
+			interconnects = </* &aggre2_noc */ &usb_south_anoc MASTER_USB4_0 QCOM_ICC_TAG_ALWAYS
+					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
+					</* &system_noc */ &gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+					 &config_noc SLAVE_USB4_0 QCOM_ICC_TAG_ACTIVE_ONLY>;
+			interconnect-names = "usb4-ddr",
+					     "apps-usb4";
+
+			operating-points-v2 = <&usb4_opp_table>;
+			orientation-switch;
+			mode-switch;
+
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+			dma-ranges;
+
+			firmware-name = "qcom/x1e80100/usb4.bin";
+
+			tx-equalization-presets = /bits/ 64 <0x5ce7>;
+
+			qcom,usb4-mode-sel = <&tcsr 0xb004 0>;
+
+			status = "disabled";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					usb4_0_mode_in: endpoint {
+					};
+				};
+
+			};
+
+			usb4_opp_table: opp-table {
+				compatible = "operating-points-v2";
+
+				/* Gen3 */
+				opp-355333500 {
+					opp-hz = /bits/ 64 <355333500>;
+					required-opps = <&rpmhpd_opp_nom>;
+					opp-peak-kBps = <5000000 1>;
+					opp-level = <3>;
+				};
+
+				/* Gen2 */
+				opp-177666750 {
+					opp-hz = /bits/ 64 <177666750>;
+					required-opps = <&rpmhpd_opp_svs>;
+					opp-peak-kBps = <2500000 1>;
+					opp-level = <2>;
+				};
+			};
+		};
+
+		usb4_router1: usb4-router@15700000 {
+			compatible = "qcom,x1e80100-usb4-hr";
+			reg = <0x0 0x15700000 0x0 0x70>,
+			      <0x0 0x15700070 0x0 0x500>,
+			      <0x0 0x15701000 0x0 0x1000>,
+			      <0x0 0x15702000 0x0 0x1000>,
+			      <0x0 0x15703000 0x0 0x1000>,
+			      <0x0 0x15704000 0x0 0x1000>,
+			      <0x0 0x15705000 0x0 0x1000>,
+			      <0x0 0x15706000 0x0 0x400>,
+			      <0x0 0x15706400 0x0 0xc00>,
+			      <0x0 0x15707000 0x0 0x400>,
+			      <0x0 0x15707400 0x0 0xc00>,
+			      <0x0 0x15708000 0x0 0x70>,
+			      <0x0 0x15708070 0x0 0x500>,
+			      <0x0 0x15709000 0x0 0x4000>,
+			      <0x0 0x1570d000 0x0 0x1000>,
+			      <0x0 0x1570e000 0x0 0x1000>,
+			      <0x0 0x1570f000 0x0 0x1000>,
+			      <0x0 0x15710000 0x0 0x800>,
+			      <0x0 0x15710800 0x0 0x800>,
+			      <0x0 0x15711000 0x0 0x1000>,
+			      <0x0 0x15712000 0x0 0x1000>,
+			      <0x0 0x15713000 0x0 0xe000>,
+			      <0x0 0x15721000 0x0 0x2000>,
+			      <0x0 0x15723000 0x0 0x2000>,
+			      <0x0 0x1573f000 0x0 0x40000>,
+			      <0x0 0x1577f000 0x0 0x1000>,
+			      <0x0 0x15780000 0x0 0x1000>,
+			      <0x0 0x15781000 0x0 0x1000>,
+			      <0x0 0x15782000 0x0 0x1000>;
+			reg-names = "router_cs",
+				    "tmu_cs",
+				    "hia_cs",
+				    "lane0_cs",
+				    "lane1_cs",
+				    "pcie_cs",
+				    "usb_cs",
+				    "dpin0_cs",
+				    "dpin0_path_cs",
+				    "dpin1_cs",
+				    "dpin1_path_cs",
+				    "router_cfg",
+				    "tmu_cfg",
+				    "hia",
+				    "port_group",
+				    "pcie",
+				    "usb",
+				    "cp",
+				    "cp_ram",
+				    "msgbus",
+				    "sideband",
+				    "uc_ram",
+				    "uc_per",
+				    "uc_mbox",
+				    "nhi",
+				    "cfg",
+				    "debug",
+				    "usb_cfg",
+				    "pcie_cfg";
+
+			interrupts-extended = <&intc GIC_SPI 605 IRQ_TYPE_LEVEL_HIGH>,
+					      <&intc GIC_SPI 523 IRQ_TYPE_EDGE_RISING>,
+					      <&intc GIC_SPI 607 IRQ_TYPE_LEVEL_HIGH>,
+					      <&intc GIC_SPI 606 IRQ_TYPE_LEVEL_HIGH>;
+			interrupt-names = "ring_data",
+					  "wake",
+					  "fw",
+					  "pcieap";
+
+			clocks = <&gcc GCC_USB4_1_MASTER_CLK>,
+				 <&gcc GCC_USB4_1_TMU_CLK>,
+				 <&gcc GCC_USB4_1_CFG_AHB_CLK>,
+				 <&gcc GCC_AGGRE_USB4_1_AXI_CLK>,
+				 <&gcc GCC_USB4_1_SB_IF_CLK>,
+				 <&gcc GCC_USB4_1_SYS_CLK>,
+				 <&gcc GCC_USB4_1_PHY_RX0_CLK>,
+				 <&gcc GCC_USB4_1_PHY_RX1_CLK>,
+				 <&gcc GCC_USB4_1_DP0_CLK>,
+				 <&gcc GCC_USB4_1_DP1_CLK>,
+				 <&gcc GCC_USB4_1_PHY_PCIE_PIPE_CLK>,
+				 <&gcc GCC_USB4_1_PHY_USB_PIPE_CLK>,
+				 <&gcc GCC_CFG_NOC_USB_ANOC_SOUTH_AHB_CLK>,
+				 <&gcc GCC_CFG_NOC_USB_ANOC_AHB_CLK>;
+			clock-names = "master",
+				      "tmu",
+				      "ahb",
+				      "axi",
+				      "sb",
+				      "sys",
+				      "phy_rx0",
+				      "phy_rx1",
+				      "dp0",
+				      "dp1",
+				      "pcie_pipe",
+				      "usb_pipe",
+				      "noc_aggr_south",
+				      "noc_sys";
+
+			assigned-clocks = <&gcc GCC_USB4_1_TMU_CLK>;
+			assigned-clock-rates = <250000000>;
+
+			resets = <&gcc GCC_USB4_1_BCR>,
+				 <&gcc GCC_USB4_1_MISC_USB4_SYS_BCR>,
+				 <&gcc GCC_USB4_1_MISC_RX_CLK_0_BCR>,
+				 <&gcc GCC_USB4_1_MISC_RX_CLK_1_BCR>,
+				 <&gcc GCC_USB4_1_MISC_USB_PIPE_BCR>,
+				 <&gcc GCC_USB4_1_MISC_PCIE_PIPE_BCR>,
+				 <&gcc GCC_USB4_1_MISC_TMU_BCR>,
+				 <&gcc GCC_USB4_1_MISC_SB_IF_BCR>,
+				 <&gcc GCC_USB4_1_MISC_HIA_MSTR_BCR>,
+				 <&gcc GCC_USB4_1_MISC_AHB_BCR>,
+				 <&gcc GCC_USB4_1_MISC_DP0_MAX_PCLK_BCR>,
+				 <&gcc GCC_USB4_1_MISC_DP1_MAX_PCLK_BCR>;
+			reset-names = "core",
+				      "sys",
+				      "rx0",
+				      "rx1",
+				      "usb_pipe",
+				      "pcie_pipe",
+				      "tmu",
+				      "sideband_iface",
+				      "hia_master",
+				      "ahb",
+				      "dp0",
+				      "dp1";
+
+			power-domains = <&gcc GCC_USB4_1_GDSC>,
+					<&gcc GCC_PCIE_1_TUNNEL_GDSC>;
+			power-domain-names = "usb4",
+					     "pcie";
+
+			phys = <&usb_1_ss1_qmpphy QMP_USB43DP_USB4_PHY>;
+			phy-names = "usb4";
+			iommus = <&apps_smmu 0x1480 0x0>;
+			pinctrl-0 = <&usb4_1_sb_active>;
+			pinctrl-1 = <&usb4_1_sb_reset>;
+			pinctrl-names = "default", "reset";
+			#reset-cells = <1>;
+
+			interconnects = </* &aggre2_noc */ &usb_south_anoc MASTER_USB4_1 QCOM_ICC_TAG_ALWAYS
+					 &mc_virt SLAVE_EBI1 QCOM_ICC_TAG_ALWAYS>,
+					</* &system_noc */ &gem_noc MASTER_APPSS_PROC QCOM_ICC_TAG_ACTIVE_ONLY
+					 &config_noc SLAVE_USB4_1 QCOM_ICC_TAG_ACTIVE_ONLY>;
+			interconnect-names = "usb4-ddr",
+					     "apps-usb4";
+
+			operating-points-v2 = <&usb4_2_opp_table>;
+			orientation-switch;
+			mode-switch;
+
+			#address-cells = <2>;
+			#size-cells = <2>;
+			ranges;
+			dma-ranges;
+
+			firmware-name = "qcom/x1e80100/usb4.bin";
+
+			tx-equalization-presets = /bits/ 64 <0x5ce7>;
+
+			qcom,usb4-mode-sel = <&tcsr 0xb004 1>;
+
+			status = "disabled";
+
+			ports {
+				#address-cells = <1>;
+				#size-cells = <0>;
+
+				port@0 {
+					reg = <0>;
+
+					usb4_1_mode_in: endpoint {
+					};
+				};
+			};
+
+			usb4_2_opp_table: opp-table {
+				compatible = "operating-points-v2";
+
+				/* Gen3 */
+				opp-355333500 {
+					opp-hz = /bits/ 64 <355333500>;
+					required-opps = <&rpmhpd_opp_nom>;
+					opp-peak-kBps = <5000000 1>;
+					opp-level = <3>;
+				};
+
+				/* Gen2 */
+				opp-177666750 {
+					opp-hz = /bits/ 64 <177666750>;
+					required-opps = <&rpmhpd_opp_svs>;
+					opp-peak-kBps = <2500000 1>;
+					opp-level = <2>;
+				};
+			};
+		};
+
 		iris: video-codec@aa00000 {
 			compatible = "qcom,x1e80100-iris", "qcom,sm8550-iris";
 
@@ -7566,6 +7961,72 @@
 					drive-strength = <2>;
 					bias-pull-up;
 				};
+			};
+
+			usb4_0_sb_active: usb4-0-sb-active-state {
+				rx-pins {
+					pins = "gpio163";
+					function = "usb0_sbrx";
+					drive-strength = <2>;
+					bias-disable;
+				};
+
+				txa-pins {
+					pins = "gpio164";
+					function = "usb0_sbtx";
+					drive-strength = <2>;
+					bias-pull-down;
+					output-low;
+				};
+
+				txb-pins {
+					pins = "gpio165";
+					function = "usb0_sbtx";
+					drive-strength = <10>;
+					bias-pull-down;
+					output-high;
+				};
+			};
+
+			usb4_0_sb_reset: usb4-0-sb-reset-state {
+				pins = "gpio163", "gpio164", "gpio165";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-disable;
+			};
+
+			usb4_1_sb_active: usb4-1-sb-active-state {
+				rx-pins {
+					pins = "gpio172";
+					function = "usb1_sbrx";
+					drive-strength = <2>;
+					bias-disable;
+				};
+
+				txa-pins {
+					pins = "gpio173";
+					function = "usb1_sbtx";
+					drive-strength = <2>;
+					bias-pull-down;
+					output-low;
+				};
+
+				txb-pins {
+					pins = "gpio174";
+					function = "usb1_sbtx";
+					drive-strength = <10>;
+					bias-pull-down;
+					output-high;
+				};
+			};
+
+			usb4_1_sb_reset: usb4-1-sb-reset-state {
+				pins = "gpio172", "gpio173", "gpio174";
+				function = "gpio";
+				drive-strength = <2>;
+				bias-pull-down;
+				output-disable;
 			};
 		};
 
