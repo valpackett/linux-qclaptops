@@ -988,8 +988,20 @@
 					remote-endpoint = <&pmic_glink_ss0_con_sbu_in>;
 				};
 			};
+
+			port@3 {
+				reg = <3>;
+
+				retimer_ss0_usb4_in: endpoint {
+					remote-endpoint = <&usb4_0_mode_in>;
+				};
+			};
 		};
 	};
+};
+
+&usb4_0_mode_in {
+	remote-endpoint = <&retimer_ss0_usb4_in>;
 };
 
 &i2c5 {
@@ -1105,8 +1117,20 @@
 					remote-endpoint = <&pmic_glink_ss1_con_sbu_in>;
 				};
 			};
+
+			port@3 {
+				reg = <3>;
+
+				retimer_ss1_usb4_in: endpoint {
+					remote-endpoint = <&usb4_1_mode_in>;
+				};
+			};
 		};
 	};
+};
+
+&usb4_1_mode_in {
+	remote-endpoint = <&retimer_ss1_usb4_in>;
 };
 
 &i2c8 {
