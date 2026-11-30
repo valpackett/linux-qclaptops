@@ -988,6 +988,14 @@
 					remote-endpoint = <&pmic_glink_ss0_con_sbu_in>;
 				};
 			};
+
+			port@3 {
+				reg = <3>;
+
+				retimer_ss0_usb4_in: endpoint {
+					remote-endpoint = <&usb4_0_mode_in>;
+				};
+			};
 		};
 	};
 };
@@ -1103,6 +1111,14 @@
 
 				retimer_ss1_con_sbu_out: endpoint {
 					remote-endpoint = <&pmic_glink_ss1_con_sbu_in>;
+				};
+			};
+
+			port@3 {
+				reg = <3>;
+
+				retimer_ss1_usb4_in: endpoint {
+					remote-endpoint = <&usb4_1_mode_in>;
 				};
 			};
 		};
@@ -1877,4 +1893,20 @@
 	vdda-pll-supply = <&vreg_l3e_1p2>;
 
 	status = "okay";
+};
+
+&usb4_router0 {
+	status = "okay";
+};
+
+&usb4_router1 {
+	status = "okay";
+};
+
+&usb4_0_mode_in {
+	remote-endpoint = <&retimer_ss0_usb4_in>;
+};
+
+&usb4_1_mode_in {
+	remote-endpoint = <&retimer_ss1_usb4_in>;
 };
