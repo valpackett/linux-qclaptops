@@ -138,6 +138,18 @@ struct qcom_usb4 {
 	/* In LINK: the FW was already told about the disconnect by WAKEUP(CBL_DIS) */
 	bool link_fw_gone;
 
+	/*
+	 * The tunnelled PCIe root complex, a child node that is a device only
+	 * while a USB4 link (and so a possible PCIe tunnel) exists.
+	 */
+	struct device_node *pcie_np;
+	struct platform_device *pcie_pdev;
+	struct delayed_work pcie_work;
+	struct notifier_block pcie_nb;
+	struct mutex pcie_lock;
+	bool pcie_link;
+	unsigned int pcie_attempts;
+
 	/* Registers that need manual save-restore */
 	u32 router_cs_1_val;
 	u32 router_cs_5_val;

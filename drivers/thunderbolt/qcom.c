@@ -14,6 +14,9 @@
 #include <linux/iopoll.h>
 #include <linux/mfd/syscon.h>
 #include <linux/module.h>
+#include <linux/notifier.h>
+#include <linux/of.h>
+#include <linux/of_platform.h>
 #include <linux/overflow.h>
 #include <linux/phy/phy.h>
 #include <linux/pinctrl/consumer.h>
@@ -152,6 +155,10 @@
 /* PCIEAP (USB4 v2 router) registers */
 #define PCIEAP_TX_CFG			0x0
  #define PCIEAP_TX_CFG_EN_FLUSH_MISSING_SOP	BIT(22)
+
+/* Tunnelled PCIe root complex lifetime */
+#define QCOM_USB4_PCIE_START_ATTEMPTS	5
+#define QCOM_USB4_PCIE_RETRY_MS		500
 
 /* ROUTER_CONFIG registers */
 #define ROUTER_CONFIG_CS_6		0x18
@@ -1340,6 +1347,8 @@ err_drop_opp:
 	return ret;
 }
 
+static void qcusb4_pcie_stop(struct qcom_usb4 *qcusb4);
+
 /* Stop the uC and the IRQs that talk to it, the router stays clocked */
 static void qcusb4_halt_uc(struct qcom_usb4 *qcusb4)
 {
@@ -1364,6 +1373,9 @@ static void qcusb4_power_off(struct qcom_usb4 *qcusb4)
 
 	if (WARN_ON(qcusb4->current_state != QCUSB4_IDLE && qcusb4->current_state != QCUSB4_LINK))
 		return;
+
+	/* The tunnelled root complex uses router registers until it is gone. */
+	qcusb4_pcie_stop(qcusb4);
 
 	scoped_guard(mutex, &qcusb4->uc_cmd_lock)
 		qcusb4->uc_online = false;
@@ -1451,6 +1463,140 @@ static int qcusb4_begin_hse(struct qcom_usb4 *qcusb4, const struct qcusb4_link_r
 	return qcusb4_fw_cmd(qcusb4, FW_CMD_BEGIN_HSE, qcusb4_begin_hse_args(qcusb4, req));
 }
 
+/* Called with @pcie_lock held. */
+static void qcusb4_pcie_down(struct qcom_usb4 *qcusb4)
+{
+	struct platform_device *pdev = qcusb4->pcie_pdev;
+
+	if (!pdev)
+		return;
+	/* Cleared first: this unbind is not one for the notifier to act on. */
+	qcusb4->pcie_pdev = NULL;
+	of_platform_device_destroy(&pdev->dev, NULL);
+}
+
+static void qcusb4_pcie_work(struct work_struct *work)
+{
+	struct qcom_usb4 *qcusb4 = container_of(to_delayed_work(work),
+						struct qcom_usb4, pcie_work);
+	struct device *dev = qcusb4->nhi.dev;
+
+	/* Hotplug doesn't work so just delay pcie probe to get coldplug. Big brain moves only */
+	fsleep(6 * USEC_PER_SEC);
+
+	guard(mutex)(&qcusb4->pcie_lock);
+
+	if (!qcusb4->pcie_link) {
+		qcusb4_pcie_down(qcusb4);
+		qcusb4->pcie_attempts = 0;
+		return;
+	}
+
+	if (qcusb4->pcie_pdev && !device_is_bound(&qcusb4->pcie_pdev->dev))
+		qcusb4_pcie_down(qcusb4);
+	if (qcusb4->pcie_pdev)
+		return;
+
+	qcusb4->pcie_pdev = of_platform_device_create(qcusb4->pcie_np, NULL, dev);
+	if (qcusb4->pcie_pdev && device_is_bound(&qcusb4->pcie_pdev->dev)) {
+		qcusb4->pcie_attempts = 0;
+		return;
+	}
+
+	/* No tunnel at the root port yet, or a resource was missing: retry. */
+	qcusb4_pcie_down(qcusb4);
+	if (++qcusb4->pcie_attempts < QCOM_USB4_PCIE_START_ATTEMPTS)
+		queue_delayed_work(system_long_wq, &qcusb4->pcie_work,
+				   msecs_to_jiffies(QCOM_USB4_PCIE_RETRY_MS));
+	else
+		dev_err(dev, "tunnelled PCIe root complex did not start\n");
+}
+
+/* The root complex's driver let go by itself: its link was lost. */
+static int qcusb4_pcie_unbound(struct notifier_block *nb, unsigned long action,
+			       void *data)
+{
+	struct qcom_usb4 *qcusb4 = container_of(nb, struct qcom_usb4, pcie_nb);
+	struct platform_device *pdev = READ_ONCE(qcusb4->pcie_pdev);
+
+	if (action == BUS_NOTIFY_UNBOUND_DRIVER && pdev && data == &pdev->dev)
+		mod_delayed_work(system_long_wq, &qcusb4->pcie_work, 0);
+	return NOTIFY_DONE;
+}
+
+/* A USB4 link is up: the router may carry a PCIe tunnel now. */
+static void qcusb4_pcie_start(struct qcom_usb4 *qcusb4)
+{
+	if (!qcusb4->pcie_np)
+		return;
+	mutex_lock(&qcusb4->pcie_lock);
+	qcusb4->pcie_link = true;
+	qcusb4->pcie_attempts = 0;
+	mutex_unlock(&qcusb4->pcie_lock);
+	mod_delayed_work(system_long_wq, &qcusb4->pcie_work, 0);
+}
+
+/*
+ * Before the link goes or the router sleeps: the root complex uses router
+ * registers, so it is removed here and now rather than from the work.
+ */
+static void qcusb4_pcie_stop(struct qcom_usb4 *qcusb4)
+{
+	if (!qcusb4->pcie_np)
+		return;
+	mutex_lock(&qcusb4->pcie_lock);
+	qcusb4->pcie_link = false;
+	mutex_unlock(&qcusb4->pcie_lock);
+	cancel_delayed_work_sync(&qcusb4->pcie_work);
+	mutex_lock(&qcusb4->pcie_lock);
+	qcusb4_pcie_down(qcusb4);
+	qcusb4->pcie_attempts = 0;
+	mutex_unlock(&qcusb4->pcie_lock);
+	/* The root complex unbinding by itself just before queued it again. */
+	cancel_delayed_work_sync(&qcusb4->pcie_work);
+}
+
+static void qcusb4_pcie_put_node(void *np)
+{
+	of_node_put(np);
+}
+
+static void qcusb4_pcie_unregister_nb(void *nb)
+{
+	bus_unregister_notifier(&platform_bus_type, nb);
+}
+
+static int qcusb4_pcie_init(struct qcom_usb4 *qcusb4)
+{
+	struct device *dev = qcusb4->nhi.dev;
+	int ret;
+
+	mutex_init(&qcusb4->pcie_lock);
+	INIT_DELAYED_WORK(&qcusb4->pcie_work, qcusb4_pcie_work);
+
+	qcusb4->pcie_np = of_get_compatible_child(dev->of_node, "qcom,glymur-pcie-usb4");
+	if (!qcusb4->pcie_np)
+		qcusb4->pcie_np = of_get_compatible_child(dev->of_node,
+							  "qcom,x1e80100-pcie-usb4");
+	if (qcusb4->pcie_np && !of_device_is_available(qcusb4->pcie_np)) {
+		of_node_put(qcusb4->pcie_np);
+		qcusb4->pcie_np = NULL;
+	}
+	if (!qcusb4->pcie_np)
+		return 0;
+	ret = devm_add_action_or_reset(dev, qcusb4_pcie_put_node, qcusb4->pcie_np);
+	if (ret) {
+		qcusb4->pcie_np = NULL;
+		return ret;
+	}
+
+	qcusb4->pcie_nb.notifier_call = qcusb4_pcie_unbound;
+	ret = bus_register_notifier(&platform_bus_type, &qcusb4->pcie_nb);
+	if (ret)
+		return ret;
+	return devm_add_action_or_reset(dev, qcusb4_pcie_unregister_nb, &qcusb4->pcie_nb);
+}
+
 static int qcusb4_idle_to_link(struct qcom_usb4 *qcusb4, const struct qcusb4_link_req *req)
 {
 	int ret;
@@ -1470,6 +1616,9 @@ static int qcusb4_idle_to_link(struct qcom_usb4 *qcusb4, const struct qcusb4_lin
 	qcusb4->link = *req;
 	qcusb4->link_fw_gone = false;
 	qcusb4->current_state = QCUSB4_LINK;
+
+	/* With a USB4 link up the router may carry a PCIe tunnel. */
+	qcusb4_pcie_start(qcusb4);
 
 	return 0;
 }
@@ -1698,6 +1847,9 @@ static void qcusb4_link_to_idle(struct qcom_usb4 *qcusb4)
 	int ret;
 
 	lockdep_assert_held(&qcusb4->state_lock);
+
+	/* The tunnelled root complex uses router registers until it is gone. */
+	qcusb4_pcie_stop(qcusb4);
 
 	/* A sleep exit that found the cable gone has already sent WAKEUP(CBL_DIS) */
 	if (!qcusb4->link_fw_gone) {
@@ -2064,6 +2216,10 @@ static int qcom_usb4_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	ret = qcusb4_pcie_init(qcusb4);
+	if (ret)
+		return dev_err_probe(dev, ret, "tunnelled PCIe root complex\n");
+
 	qcusb4->pinctrl = devm_pinctrl_get(dev);
 	if (IS_ERR(qcusb4->pinctrl))
 		return dev_err_probe(dev, PTR_ERR(qcusb4->pinctrl),
@@ -2311,6 +2467,8 @@ static void qcom_usb4_remove(struct platform_device *pdev)
 	nhi_shutdown(nhi);
 
 	guard(mutex)(&qcusb4->state_lock);
+
+	qcusb4_pcie_stop(qcusb4);
 
 	/* Only stays ASLEEP if the runtime resume above failed, nothing to do then */
 	if (qcusb4->current_state == QCUSB4_IDLE || qcusb4->current_state == QCUSB4_LINK)
