@@ -52,10 +52,10 @@
  * once the corresponding USB4 support is complete.
  */
 static const char * const ps883x_disable_usb4_compats[] = {
-	"qcom,x1e80100",
-	"qcom,x1p42100",
-	"qcom,hamoa",
-	"qcom,purwa",
+	// "qcom,x1e80100",
+	// "qcom,x1p42100",
+	// "qcom,hamoa",
+	// "qcom,purwa",
 	NULL,
 };
 
