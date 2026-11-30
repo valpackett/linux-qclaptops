@@ -63,6 +63,16 @@
 	iommu-map = <0 &pcie_smmu 0x60000 0x10000>;
 };
 
+&usb4_0_pcie {
+	iommu-map = <0 &pcie_smmu 0x0 0x10000>;
+	msi-map = <0 &gic_its 0x80000 0x10000>;
+};
+
+&usb4_1_pcie {
+	iommu-map = <0 &pcie_smmu 0x10000 0x10000>;
+	msi-map = <0 &gic_its 0x90000 0x10000>;
+};
+
 &pcie_smmu {
 	status = "okay";
 };
