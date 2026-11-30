@@ -1775,7 +1775,7 @@ static int qcom_usb4_mux_set(struct typec_mux_dev *mux, struct typec_mux_state *
 			req.active_cable = true;
 			req.cable_legacy_tbt3 = true;
 		}
-	} else if (state->mode == TYPEC_MODE_USB4) {
+	} else if (!state->alt && state->mode == TYPEC_MODE_USB4) {
 		req.phy_submode = PHY_SUBMODE_USB4;
 
 		usb4_data = state->data;
